@@ -133,3 +133,10 @@ function installOnFormSubmitTrigger() {
       ScriptApp.deleteTrigger(t);
     }
   });
+
+  // フォーム送信トリガー作成（インストール型）
+  ScriptApp.newTrigger("onFormSubmit")
+    .forSpreadsheet(ss)
+    .onFormSubmit()
+    .create();
+}
