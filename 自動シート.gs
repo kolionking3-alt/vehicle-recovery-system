@@ -1,52 +1,91 @@
 /*******************************************************
- * 自動シート.gs（必要最小限・SETTINGS連動・タイムアウト耐性）
- * - 毎月21日 08:00 に「翌月」の月次＆領収書シートを自動作成
- * - 月次：SETTINGS.MAIN_TEMPLATE_NAME をコピー（無ければ新規）
- * - 領収書：SETTINGS.RECEIPT_TEMPLATE_NAME をコピー（無ければ新規＋ヘッダ）
- * - タブ順：月次テンプレの直後に「月次 → 領収書」を配置
+ * 自動シート.gs（完全版 v2）
+ * - 毎月21日 08:00 に「翌月」のシートを自動作成
+ *   ① 月次シート（TEMPLATEをコピー）
+ *   ② 領収書シート（TEMPLATE_領収書をコピー）
+ *   ③ フォームの回答シート（Form_Responses2をコピー）
+ * - タブ順：月次 → 領収書 → フォームの回答
  *******************************************************/
 
-const AUTO_TRIGGER_DAY = 21;
-const AUTO_TRIGGER_HOUR = 8;
+const AUTO_TRIGGER_DAY  = 21;
+const AUTO_TRIGGER_HOUR = 8
 
+const FORM_RESPONSE_TEMPLATE_NAME = "Form_Responses2";
+
+function getNextFormSheetName_(target) {
+  return `フォームの回答 ${formatYm_(target)}`;
+}
+
+/*******************************************************
+ * メイン：翌月シートを一括作成
+ *******************************************************/
 function createNewPeriodSheets() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
 
-  const target = getNextMonthFirstDay_(new Date());
-  const targetName = formatYm_(target);
+  const target      = getNextMonthFirstDay_(new Date());
+  const targetName  = formatYm_(target);
   const receiptName = `${targetName}領収書`;
+  const formName    = getNextFormSheetName_(target);
 
-  const mainExists = !!ss.getSheetByName(targetName);
+  const mainExists    = !!ss.getSheetByName(targetName);
   const receiptExists = !!ss.getSheetByName(receiptName);
-  if (mainExists && receiptExists) return;
+  const formExists    = !!ss.getSheetByName(formName);
 
-  const mainTemplate = ss.getSheetByName(SETTINGS.MAIN_TEMPLATE_NAME);
+  if (mainExists && receiptExists && formExists) return;
+
+  const mainTemplate    = ss.getSheetByName(SETTINGS.MAIN_TEMPLATE_NAME);
   const receiptTemplate = ss.getSheetByName(SETTINGS.RECEIPT_TEMPLATE_NAME);
+  const formTemplate    = ss.getSheetByName(FORM_RESPONSE_TEMPLATE_NAME);
 
-  const baseIndex = mainTemplate ? mainTemplate.getIndex() : ss.getSheets().length;
+  const baseIndex = mainTemplate
+    ? mainTemplate.getIndex()
+    : ss.getSheets().length;
 
-  // --- 月次 ---
+  // ① 月次シート
   let mainSheet = ss.getSheetByName(targetName);
   if (!mainSheet) {
     mainSheet = copyOrCreate_(ss, mainTemplate, targetName);
-    SpreadsheetApp.flush(); // コピー直後の安定化
+    SpreadsheetApp.flush();
     moveSheetToIndexSafe_(ss, mainSheet, baseIndex + 1);
   }
 
-  // --- 領収書 ---
+  // ② 領収書シート
   let receiptSheet = ss.getSheetByName(receiptName);
   if (!receiptSheet) {
     receiptSheet = copyOrCreate_(ss, receiptTemplate, receiptName);
-    SpreadsheetApp.flush(); // コピー直後の安定化
-
-    // テンプレ無し：ヘッダ保証（タイムアウト耐性つき）
+    SpreadsheetApp.flush();
     if (!receiptTemplate) {
       ensureReceiptHeaderWithRetry_(receiptSheet);
     }
     moveSheetToIndexSafe_(ss, receiptSheet, baseIndex + 2);
   }
+
+  // ③ フォームの回答シート
+  let formSheet = ss.getSheetByName(formName);
+  if (!formSheet) {
+    formSheet = copyOrCreate_(ss, formTemplate, formName);
+    SpreadsheetApp.flush();
+    if (formTemplate) {
+      clearFormResponseRows_(formSheet);
+    }
+    moveSheetToIndexSafe_(ss, formSheet, baseIndex + 3);
+  }
+
+  console.log(`シート作成完了: ${targetName} / ${receiptName} / ${formName}`);
 }
 
+/*******************************************************
+ * フォームシートのデータ行をクリア（ヘッダー1行目は残す）
+ *******************************************************/
+function clearFormResponseRows_(sh) {
+  const lastRow = sh.getLastRow();
+  if (lastRow < 2) return;
+  sh.getRange(2, 1, lastRow - 1, sh.getLastColumn()).clearContent();
+}
+
+/*******************************************************
+ * トリガー設定（初回に1回だけ手動実行）
+ *******************************************************/
 function installMonthlyTrigger() {
   ScriptApp.getProjectTriggers().forEach(t => {
     if (t.getHandlerFunction() === "createNewPeriodSheets") {
@@ -61,6 +100,9 @@ function installMonthlyTrigger() {
     .create();
 }
 
+/*******************************************************
+ * テスト用：今すぐ手動実行
+ *******************************************************/
 function test_createNewPeriodSheets() {
   createNewPeriodSheets();
 }
@@ -79,10 +121,6 @@ function moveSheetToIndexSafe_(ss, sheet, oneBasedIndex) {
   ss.moveActiveSheet(idx);
 }
 
-/**
- * 領収書ヘッダを保証（テンプレ無し時）
- * - タイムアウトが起きやすいのでリトライする
- */
 function ensureReceiptHeaderWithRetry_(sh) {
   const maxTry = 5;
   for (let i = 0; i < maxTry; i++) {
@@ -92,25 +130,21 @@ function ensureReceiptHeaderWithRetry_(sh) {
       return;
     } catch (err) {
       const msg = String(err && err.message ? err.message : err);
-      // タイムアウト/一時エラーっぽい時だけ待ってリトライ
       if (msg.includes("timed out") || msg.includes("Service Spreadsheets")) {
-        Utilities.sleep(400 * (i + 1)); // 0.4s, 0.8s, 1.2s...
+        Utilities.sleep(400 * (i + 1));
         continue;
       }
-      throw err; // それ以外は即投げる
+      throw err;
     }
   }
-  // ここまで来るのは相当レア：最後にもう一回だけ試す
   ensureReceiptHeader_(sh);
 }
 
 function ensureReceiptHeader_(sh) {
   const headerRow = SETTINGS.RECEIPT_HEADER_ROW;
-  const header = SETTINGS.RECEIPT_HEADER;
-
+  const header    = SETTINGS.RECEIPT_HEADER;
   const v = sh.getRange(headerRow, 1).getValue();
   if (String(v || "").includes("車両番号")) return;
-
   sh.getRange(headerRow, 1, 1, header[0].length).setValues(header);
 }
 
