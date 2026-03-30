@@ -1,0 +1,3 @@
+function authorizeDriveOnce_() {
+  DriveApp.getRootFolder().getName();
+}　
