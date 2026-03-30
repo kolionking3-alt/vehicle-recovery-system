@@ -1,0 +1,420 @@
+/*******************************************************
+ * 差異チェック.gs（完全版）
+ * 
+ * ① checkAndFillReceiptDiff()
+ *    月次O列 vs 領収書F列キー → 抜け補完
+ *
+ * ② checkMonthlyVsReceiptDirect()
+ *    月次O列合計 vs 領収書E列合計 を直接比較
+ *    → 差額の原因となる車両番号をアラートで表示
+ *******************************************************/
+
+const DIFF_HIGHLIGHT_COLOR = "#FFFF00";
+
+/*******************************************************
+ * ① 差異補完（既存機能）
+ *******************************************************/
+function checkAndFillReceiptDiff() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const activeSh = ss.getActiveSheet();
+  const sheetName = activeSh.getName();
+
+  if (!SETTINGS.MONTHLY_NAME_REGEX.test(sheetName)) {
+    SpreadsheetApp.getUi().alert("月次シート（例：2026年3月）を開いた状態で実行してください。");
+    return;
+  }
+
+  const receiptName = `${sheetName}領収書`;
+  const receiptSh = ss.getSheetByName(receiptName);
+  if (!receiptSh) {
+    SpreadsheetApp.getUi().alert(`領収書シート「${receiptName}」が見つかりません。`);
+    return;
+  }
+
+  const startRow   = SETTINGS.MONTHLY_START_ROW || 7;
+  const colVehicle = (SETTINGS.MONTHLY_COL && SETTINGS.MONTHLY_COL.VEHICLE) ? SETTINGS.MONTHLY_COL.VEHICLE : 8;
+  const colDate    = 11;
+  const colAdvance = (SETTINGS.MONTHLY_COL && SETTINGS.MONTHLY_COL.ADVANCE) ? SETTINGS.MONTHLY_COL.ADVANCE : 15;
+
+  const lastMonthly = activeSh.getLastRow();
+  if (lastMonthly < startRow) {
+    SpreadsheetApp.getUi().alert("月次シートにデータがありません。");
+    return;
+  }
+
+  const numRows        = lastMonthly - startRow + 1;
+  const monthlyVehicles = activeSh.getRange(startRow, colVehicle, numRows, 1).getValues().flat();
+  const monthlyDates    = activeSh.getRange(startRow, colDate,    numRows, 1).getValues().flat();
+  const monthlyAmounts  = activeSh.getRange(startRow, colAdvance, numRows, 1).getValues().flat();
+
+  const monthlyMap = new Map();
+  for (let i = 0; i < numRows; i++) {
+    const vehicle = normVehicle_(monthlyVehicles[i] || "");
+    const amount  = monthlyAmounts[i];
+    if (!vehicle || _isBlank_(amount)) continue;
+    const key = `${sheetName}#${startRow + i}`;
+    monthlyMap.set(key, { vehicle, date: monthlyDates[i], amount, row: startRow + i });
+  }
+
+  const receiptStartRow = SETTINGS.RECEIPT_START_ROW || 5;
+  const COL_KEY = 6;
+  const lastReceipt = receiptSh.getLastRow();
+  const existingKeys = new Set();
+
+  if (lastReceipt >= receiptStartRow) {
+    const numR   = lastReceipt - receiptStartRow + 1;
+    const keysData = receiptSh.getRange(receiptStartRow, COL_KEY, numR, 1).getValues().flat();
+    keysData.forEach(k => { if (k) existingKeys.add(String(k)); });
+  }
+
+  const missing = [];
+  for (const [key, data] of monthlyMap) {
+    if (!existingKeys.has(key)) missing.push({ key, ...data });
+  }
+
+  if (missing.length === 0) {
+    SpreadsheetApp.getUi().alert("✅ 差異なし！月次と領収書の立替金は一致しています。");
+    return;
+  }
+
+  const writeStartRow = findReceiptWriteRow_(receiptSh, receiptStartRow);
+  for (let i = 0; i < missing.length; i++) {
+    const d = missing[i];
+    const writeRow = writeStartRow + i;
+    const dateStr = d.date instanceof Date
+      ? `${d.date.getFullYear()}/${d.date.getMonth() + 1}/${d.date.getDate()}`
+      : _toStr_(d.date);
+    receiptSh.getRange(writeRow, 1, 1, 6).setValues([[
+      d.vehicle, dateStr, "", "", d.amount, d.key
+    ]]);
+    receiptSh.getRange(writeRow, 1, 1, 6).setBackground(DIFF_HIGHLIGHT_COLOR);
+  }
+
+  SpreadsheetApp.getUi().alert(
+    `⚠️ 差異が ${missing.length} 件見つかりました。\n領収書シートの末尾に黄色でハイライトして追記しました。\n\n` +
+    missing.map(d => {
+      const dateStr = d.date instanceof Date
+        ? `${d.date.getMonth() + 1}/${d.date.getDate()}`
+        : _toStr_(d.date);
+      return `・${d.vehicle}　${dateStr}　¥${Number(d.amount).toLocaleString()}`;
+    }).join("\n")
+  );
+}
+
+/*******************************************************
+ * ② 月次O列 vs 領収書E列 直接比較
+ *    月次シートを開いた状態で実行
+ *    → 差額5,000円の原因車両番号を特定する
+ *******************************************************/
+function checkMonthlyVsReceiptDirect() {
+  const ss        = SpreadsheetApp.getActiveSpreadsheet();
+  const activeSh  = ss.getActiveSheet();
+  const sheetName = activeSh.getName();
+
+  if (!SETTINGS.MONTHLY_NAME_REGEX.test(sheetName)) {
+    SpreadsheetApp.getUi().alert("月次シート（例：2026年3月）を開いた状態で実行してください。");
+    return;
+  }
+
+  const receiptName = `${sheetName}領収書`;
+  const receiptSh   = ss.getSheetByName(receiptName);
+  if (!receiptSh) {
+    SpreadsheetApp.getUi().alert(`領収書シート「${receiptName}」が見つかりません。`);
+    return;
+  }
+
+  const mStartRow  = SETTINGS.MONTHLY_START_ROW || 7;
+  const colVehicle = (SETTINGS.MONTHLY_COL && SETTINGS.MONTHLY_COL.VEHICLE) ? SETTINGS.MONTHLY_COL.VEHICLE : 8;
+  const colDate    = 11; // K列
+  const colAdvance = (SETTINGS.MONTHLY_COL && SETTINGS.MONTHLY_COL.ADVANCE) ? SETTINGS.MONTHLY_COL.ADVANCE : 15;
+
+  // ── 月次データ収集（車両番号→金額リスト）──
+  const mLast  = activeSh.getLastRow();
+  const mNum   = mLast - mStartRow + 1;
+  const mVehicles = activeSh.getRange(mStartRow, colVehicle, mNum, 1).getValues().flat();
+  const mDates    = activeSh.getRange(mStartRow, colDate,    mNum, 1).getValues().flat();
+  const mAmounts  = activeSh.getRange(mStartRow, colAdvance, mNum, 1).getValues().flat();
+
+  // キー：車両番号#日付#金額 でユニーク判定
+  const monthlyEntries = [];
+  let monthlyTotal = 0;
+  for (let i = 0; i < mNum; i++) {
+    const v = normVehicle_(mVehicles[i] || "");
+    const a = mAmounts[i];
+    if (!v || _isBlank_(a) || isNaN(Number(a))) continue;
+    const dateStr = mDates[i] instanceof Date
+      ? `${mDates[i].getFullYear()}/${mDates[i].getMonth()+1}/${mDates[i].getDate()}`
+      : _toStr_(mDates[i]);
+    monthlyEntries.push({ vehicle: v, date: dateStr, amount: Number(a), row: mStartRow + i });
+    monthlyTotal += Number(a);
+  }
+
+  // ── 領収書データ収集（E列：金額、A列：車両番号、B列：日付）──
+  const rStartRow = SETTINGS.RECEIPT_START_ROW || 5;
+  const rLast     = receiptSh.getLastRow();
+  const rNum      = rLast - rStartRow + 1;
+
+  const rVehicles = receiptSh.getRange(rStartRow, 1, rNum, 1).getValues().flat();
+  const rDates    = receiptSh.getRange(rStartRow, 2, rNum, 1).getValues().flat();
+  const rAmounts  = receiptSh.getRange(rStartRow, 5, rNum, 1).getValues().flat();
+  const rKeys     = receiptSh.getRange(rStartRow, 6, rNum, 1).getValues().flat();
+
+  const receiptEntries = [];
+  let receiptTotal = 0;
+  for (let i = 0; i < rNum; i++) {
+    const v = normVehicle_(rVehicles[i] || "");
+    const a = rAmounts[i];
+    if (!v || _isBlank_(a) || isNaN(Number(a))) continue;
+    receiptEntries.push({ vehicle: v, amount: Number(a), key: _toStr_(rKeys[i]), row: rStartRow + i });
+    receiptTotal += Number(a);
+  }
+
+  // ── 合計差額 ──
+  const diff = receiptTotal - monthlyTotal;
+
+  // ── F列キーで月次にない領収書エントリを特定（領収書に余分なデータ）──
+  const monthlyKeySet = new Set(
+    monthlyEntries.map((_, i) => `${sheetName}#${_.row}`)
+  );
+
+  // 月次O列にあって領収書F列キーにないもの（領収書に未転記）
+  const rKeySet = new Set(receiptEntries.map(r => r.key).filter(Boolean));
+  const missingInReceipt = monthlyEntries.filter(m => !rKeySet.has(`${sheetName}#${m.row}`));
+
+  // 領収書にあって月次に対応キーがないもの（領収書に余分 or 重複）
+  const extraInReceipt = receiptEntries.filter(r => {
+    if (!r.key) return false;
+    // キーが月次シート名と一致するものだけチェック
+    return r.key.startsWith(`${sheetName}#`) && !monthlyEntries.some((_, i) => `${sheetName}#${_.row}` === r.key);
+  });
+
+  // ── 結果メッセージ ──
+  let msg = `【合計比較】\n`;
+  msg += `月次O列合計：¥${monthlyTotal.toLocaleString()}\n`;
+  msg += `領収書E列合計：¥${receiptTotal.toLocaleString()}\n`;
+  msg += `差額：¥${Math.abs(diff).toLocaleString()}（${diff > 0 ? "領収書が多い" : diff < 0 ? "月次が多い" : "一致"}）\n\n`;
+
+  if (missingInReceipt.length > 0) {
+    msg += `【月次にあって領収書にない（未転記）】\n`;
+    missingInReceipt.forEach(m => {
+      msg += `・${m.vehicle}　${m.date}　¥${m.amount.toLocaleString()}　(月次${m.row}行)\n`;
+    });
+    msg += "\n";
+  }
+
+  if (extraInReceipt.length > 0) {
+    msg += `【領収書にあって月次に対応なし（余分・重複疑い）】\n`;
+    extraInReceipt.forEach(r => {
+      msg += `・${r.vehicle}　¥${r.amount.toLocaleString()}　key:${r.key}　(領収書${r.row}行)\n`;
+    });
+    msg += "\n";
+  }
+
+  if (missingInReceipt.length === 0 && extraInReceipt.length === 0) {
+    msg += "キーベースでは差異なし。\n金額の入力ミスの可能性があります。\n";
+  }
+
+  console.log(msg);
+  SpreadsheetApp.getUi().alert(msg);
+
+  // ── 領収書シートで余分な行をオレンジでハイライト ──
+  extraInReceipt.forEach(r => {
+    receiptSh.getRange(r.row, 1, 1, 6).setBackground("#FFB347");
+  });
+}
+
+/*******************************************************
+ * 領収書E列の金額を月次O列と1件ずつ照合
+ * 領収書F列キーで月次を参照し、金額が食い違う行を表示
+ *******************************************************/
+function findReceiptAmountMismatch() {
+  const ss       = SpreadsheetApp.getActiveSpreadsheet();
+  const receiptSh = ss.getActiveSheet();
+
+  if (!receiptSh.getName().includes("領収書")) {
+    SpreadsheetApp.getUi().alert("領収書シートを開いた状態で実行してください。");
+    return;
+  }
+
+  const monthlyName = receiptSh.getName().replace("領収書", "");
+  const monthlySh   = ss.getSheetByName(monthlyName);
+  if (!monthlySh) {
+    SpreadsheetApp.getUi().alert(`月次シート「${monthlyName}」が見つかりません。`);
+    return;
+  }
+
+  const rStartRow  = 5;
+  const colKey     = 6; // F列
+  const colAmount  = 5; // E列
+  const colVehicle = 1; // A列
+
+  const rLast = receiptSh.getLastRow();
+  if (rLast < rStartRow) return;
+
+  const rNum      = rLast - rStartRow + 1;
+  const rVehicles = receiptSh.getRange(rStartRow, colVehicle, rNum, 1).getValues().flat();
+  const rAmounts  = receiptSh.getRange(rStartRow, colAmount,  rNum, 1).getValues().flat();
+  const rKeys     = receiptSh.getRange(rStartRow, colKey,     rNum, 1).getValues().flat();
+
+  const colAdvance = 15; // 月次O列
+
+  const mismatches  = []; // 金額が食い違う
+  const noKeyAmount = []; // キーなしで金額あり（余分な可能性）
+  const keyOnly     = []; // キーあるが金額なし・車番なし
+
+  let receiptTotal = 0;
+
+  for (let i = 0; i < rNum; i++) {
+    const vehicle = _toStr_(rVehicles[i]);
+    const amount  = rAmounts[i];
+    const key     = _toStr_(rKeys[i]);
+    const row     = rStartRow + i;
+
+    // 金額も車番もキーもない → 完全空行スキップ
+    if (!vehicle && _isBlank_(amount) && !key) continue;
+
+    // キーあり・金額あり → 月次と照合
+    if (key && !_isBlank_(amount)) {
+      receiptTotal += Number(amount);
+      const m = key.match(/#(\d+)$/);
+      if (m) {
+        const monthlyRow = Number(m[1]);
+        const monthlyAmount = monthlySh.getRange(monthlyRow, colAdvance).getValue();
+        if (Number(monthlyAmount) !== Number(amount)) {
+          mismatches.push(`領収書${row}行: ${vehicle} 領収書¥${Number(amount).toLocaleString()} vs 月次¥${Number(monthlyAmount).toLocaleString()} (key:${key})`);
+        }
+      }
+    }
+
+    // キーなし・金額あり → 余分な可能性
+    if (!key && !_isBlank_(amount) && Number(amount) > 0) {
+      receiptTotal += Number(amount);
+      noKeyAmount.push(`領収書${row}行: ${vehicle} ¥${Number(amount).toLocaleString()}（F列キーなし）`);
+    }
+
+    // キーあり・金額なし・車番なし → 幽霊キー
+    if (key && _isBlank_(amount) && !vehicle) {
+      keyOnly.push(`領収書${row}行: キーのみ(${key})・金額なし・車番なし`);
+    }
+  }
+
+  let msg = `領収書E列合計：¥${receiptTotal.toLocaleString()}\n\n`;
+
+  if (mismatches.length > 0) {
+    msg += `【月次と金額が食い違う行】\n` + mismatches.join("\n") + "\n\n";
+  }
+  if (noKeyAmount.length > 0) {
+    msg += `【F列キーなしで金額あり（余分疑い）】\n` + noKeyAmount.join("\n") + "\n\n";
+  }
+  if (keyOnly.length > 0) {
+    msg += `【キーのみ・金額なし（幽霊行）】\n` + keyOnly.join("\n") + "\n\n";
+  }
+  if (mismatches.length === 0 && noKeyAmount.length === 0 && keyOnly.length === 0) {
+    msg += "異常なし";
+  }
+
+  console.log(msg);
+  SpreadsheetApp.getUi().alert(msg);
+}
+
+/*******************************************************
+ * 領収書F列キーを月次と照合して一括補完
+ * A列車番＋B列日付＋E列金額 で月次O列を検索しキーを入れる
+ *******************************************************/
+function fillReceiptKeysByMonthly() {
+  const ss        = SpreadsheetApp.getActiveSpreadsheet();
+  const receiptSh = ss.getActiveSheet();
+
+  if (!receiptSh.getName().includes("領収書")) {
+    SpreadsheetApp.getUi().alert("領収書シートを開いた状態で実行してください。");
+    return;
+  }
+
+  const monthlyName = receiptSh.getName().replace("領収書", "");
+  const monthlySh   = ss.getSheetByName(monthlyName);
+  if (!monthlySh) {
+    SpreadsheetApp.getUi().alert(`月次シート「${monthlyName}」が見つかりません。`);
+    return;
+  }
+
+  const rStartRow  = 5;
+  const colVehicle = 1; // A列
+  const colDate    = 2; // B列
+  const colAmount  = 5; // E列
+  const colKey     = 6; // F列
+
+  const rLast = receiptSh.getLastRow();
+  if (rLast < rStartRow) return;
+
+  const rNum      = rLast - rStartRow + 1;
+  const rVehicles = receiptSh.getRange(rStartRow, colVehicle, rNum, 1).getValues().flat();
+  const rDates    = receiptSh.getRange(rStartRow, colDate,    rNum, 1).getValues().flat();
+  const rAmounts  = receiptSh.getRange(rStartRow, colAmount,  rNum, 1).getValues().flat();
+  const rKeys     = receiptSh.getRange(rStartRow, colKey,     rNum, 1).getValues().flat();
+
+  // 月次データ読み込み
+  const mStartRow  = SETTINGS.MONTHLY_START_ROW || 7;
+  const mColV      = 8;  // H列：車番
+  const mColD      = 11; // K列：日付
+  const mColA      = 15; // O列：立替
+
+  const mLast = monthlySh.getLastRow();
+  const mNum  = mLast - mStartRow + 1;
+  const mVehicles = monthlySh.getRange(mStartRow, mColV, mNum, 1).getValues().flat();
+  const mDates    = monthlySh.getRange(mStartRow, mColD, mNum, 1).getValues().flat();
+  const mAmounts  = monthlySh.getRange(mStartRow, mColA, mNum, 1).getValues().flat();
+
+  // 月次を車番+金額でマップ化（キー候補）
+  const monthlyMap = new Map();
+  for (let i = 0; i < mNum; i++) {
+    const v = normVehicle_(mVehicles[i] || "");
+    const a = Number(mAmounts[i]);
+    if (!v || !a) continue;
+    const mapKey = `${v}#${a}`;
+    if (!monthlyMap.has(mapKey)) monthlyMap.set(mapKey, []);
+    monthlyMap.get(mapKey).push(mStartRow + i);
+  }
+
+  // 既存キーで使用済み月次行を記録
+  const usedRows = new Set();
+  for (const k of rKeys) {
+    const m = String(k).match(/#(\d+)$/);
+    if (m) usedRows.add(Number(m[1]));
+  }
+
+  let filled = 0;
+  let notFound = 0;
+  const notFoundList = [];
+
+  for (let i = 0; i < rNum; i++) {
+    const key = _toStr_(rKeys[i]);
+    if (key) continue; // すでにキーあり → スキップ
+
+    const vehicle = normVehicle_(rVehicles[i] || "");
+    const amount  = Number(rAmounts[i]);
+    if (!vehicle || !amount) continue;
+
+    const mapKey = `${vehicle}#${amount}`;
+    const candidates = monthlyMap.get(mapKey) || [];
+
+    // 未使用の月次行を探す
+    const monthlyRow = candidates.find(r => !usedRows.has(r));
+    if (monthlyRow) {
+      const newKey = `${monthlyName}#${monthlyRow}`;
+      receiptSh.getRange(rStartRow + i, colKey).setValue(newKey);
+      usedRows.add(monthlyRow);
+      filled++;
+    } else {
+      notFound++;
+      notFoundList.push(`領収書${rStartRow + i}行: ${vehicle} ¥${amount.toLocaleString()}（月次に対応なし）`);
+    }
+  }
+
+  let msg = `F列キー補完完了\n補完件数：${filled}件\n対応なし：${notFound}件\n`;
+  if (notFoundList.length > 0) {
+    msg += "\n【対応なし（領収書に余分な可能性）】\n" + notFoundList.join("\n");
+  }
+
+  console.log(msg);
+  SpreadsheetApp.getUi().alert(msg);
+}
