@@ -1,0 +1,243 @@
+/*******************************************************
+ * 住所辞書.gs（完全版・最新版）
+ *
+ * ✅ onOpen：メニュー追加
+ * ✅ fillAddressByMaster_()：住所辞書で区・市を補完
+ * ✅ batchFillMonthlyJ_ByMaster()：全月次シートJ列一括補完
+ * ✅ batchFillActiveMonthlyJ_ByMaster()：アクティブシートのみ
+ * ✅ initAddressMasterSheet_()：辞書シート雛形作成
+ * ✅ refreshAddressMasterCache_()：キャッシュ再読込
+ * ✅ CSV手動取込メニュー追加済み
+ *******************************************************/
+
+const ADDRESS_MASTER_SHEET_NAME = "住所辞書";
+
+function onOpen() {
+  SpreadsheetApp.getUi()
+    .createMenu("住所辞書")
+    .addItem("雛形を作る/更新", "initAddressMasterSheet_")
+    .addSeparator()
+    .addItem("月次J列：辞書で区を補完（全月次）", "batchFillMonthlyJ_ByMaster")
+    .addItem("月次J列：辞書で区を補完（このシートだけ）", "batchFillActiveMonthlyJ_ByMaster")
+    .addSeparator()
+    .addItem("辞書キャッシュ再読込", "refreshAddressMasterCache_")
+    .addSeparator()
+    .addItem("月次↔領収書 差異チェック＆補完", "checkAndFillReceiptDiff")
+    .addItem("月次↔領収書 合計差額チェック（直接比較）", "checkMonthlyVsReceiptDirect")
+    .addItem("領収書 金額照合チェック", "findReceiptAmountMismatch")
+    .addItem("領収書 F列キー一括補完", "fillReceiptKeysByMonthly")
+    .addSeparator()
+    .addItem("CSV手動取込（今すぐ実行）", "importCsvNow")
+    .addSeparator()
+　　　.addItem("📄 請求書を作成（PDF＋シート）", "createInvoice")
+    .addToUi();
+}
+
+/** 雛形作成（既にあればヘッダだけ整える） */
+function initAddressMasterSheet_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName(ADDRESS_MASTER_SHEET_NAME);
+
+  if (!sh) sh = ss.insertSheet(ADDRESS_MASTER_SHEET_NAME);
+
+  const headers = [["key", "out", "mode", "enabled", "note"]];
+  sh.getRange(1, 1, 1, 5).setValues(headers);
+  sh.setFrozenRows(1);
+
+  const lastRow = sh.getLastRow();
+  if (lastRow <= 1) {
+    const samples = [
+      ["巣鴨2", "豊島区{INPUT}", "exact", true, "区が抜ける系：町名→区補完"],
+      ["巣鴨", "豊島区{INPUT}", "starts", true, "先頭一致でも補完したい場合"],
+      ["富士見台自転車集積所", "練馬区富士見台自転車集積所", "exact", true, "固有名詞辞書"],
+      ["百人町自転車保管所", "新宿区百人町自転車保管所", "exact", true, "固有名詞辞書"],
+      ["^(池袋三[-ー－]?58).*", "豊島区{INPUT}", "regex", false, "正規表現例（無効）"],
+    ];
+    sh.getRange(2, 1, samples.length, 5).setValues(samples);
+  }
+
+  sh.getRange(1, 1, 1, 5).setFontWeight("bold");
+  sh.autoResizeColumns(1, 5);
+
+  SpreadsheetApp.getActive().toast("住所辞書の雛形を作成/更新しました");
+}
+
+/** キャッシュ */
+let __addressMasterCache = null;
+let __addressMasterCacheAt = 0;
+
+function refreshAddressMasterCache_() {
+  __addressMasterCache = null;
+  __addressMasterCacheAt = 0;
+  getAddressMasterRules_();
+  SpreadsheetApp.getActive().toast("住所辞書キャッシュを再読込しました");
+}
+
+/** 住所辞書ルール配列を返す（5分キャッシュ） */
+function getAddressMasterRules_() {
+  const now = Date.now();
+  if (__addressMasterCache && (now - __addressMasterCacheAt) < 5 * 60 * 1000) {
+    return __addressMasterCache;
+  }
+
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sh = ss.getSheetByName(ADDRESS_MASTER_SHEET_NAME);
+  if (!sh) return [];
+
+  const lastRow = sh.getLastRow();
+  if (lastRow < 2) return [];
+
+  const values = sh.getRange(2, 1, lastRow - 1, 5).getValues();
+  const rules = [];
+
+  for (const row of values) {
+    const key     = row[0];
+    const out     = row[1];
+    const mode    = String(row[2] || "").trim().toLowerCase();
+    const enabled = !!row[3];
+    if (!enabled || !key || !out || !mode) continue;
+    rules.push({
+      keyRaw:  String(key),
+      keyNorm: normalizeForMatch_(key),
+      outRaw:  String(out),
+      mode,
+      note:    row[4] || ""
+    });
+  }
+
+  const rank = { exact: 1, starts: 2, contains: 3, regex: 4 };
+  rules.sort((a, b) => (rank[a.mode] || 99) - (rank[b.mode] || 99));
+
+  __addressMasterCache = rules;
+  __addressMasterCacheAt = now;
+  return rules;
+}
+
+/**
+ * 住所辞書で区・市を補完
+ * - out に {INPUT} があれば元入力で置換
+ * - 既に「〇〇区」「〇〇市」等が含まれる場合はそのまま返す
+ */
+function fillAddressByMaster_(input) {
+  if (input === "" || input === null || input === undefined) return input;
+  const raw     = String(input);
+  const trimmed = raw.trim();
+  if (!trimmed) return raw;
+
+  if (/(..区|..市|..町|..村)/.test(trimmed)) return trimmed;
+
+  const rules = getAddressMasterRules_();
+  if (!rules.length) return trimmed;
+
+  const norm = normalizeForMatch_(trimmed);
+
+  for (const r of rules) {
+    if (r.mode === "exact") {
+      if (norm === r.keyNorm) return renderOut_(r.outRaw, trimmed);
+    } else if (r.mode === "starts") {
+      if (norm.startsWith(r.keyNorm)) return renderOut_(r.outRaw, trimmed);
+    } else if (r.mode === "contains") {
+      if (norm.includes(r.keyNorm)) return renderOut_(r.outRaw, trimmed);
+    } else if (r.mode === "regex") {
+      try {
+        if (new RegExp(r.keyRaw, "i").test(trimmed)) return renderOut_(r.outRaw, trimmed);
+      } catch (e) { continue; }
+    }
+  }
+
+  return trimmed;
+}
+
+/** outテンプレ展開 */
+function renderOut_(outRaw, inputRaw) {
+  return String(outRaw).replace(/\{INPUT\}/g, String(inputRaw));
+}
+
+/** 比較用正規化 */
+function normalizeForMatch_(v) {
+  return normalizeTextSafe_(v)
+    .toLowerCase()
+    .replace(/\s+/g, "")
+    .replace(/[‐-‒–—―ー−]/g, "-");
+}
+
+/** normalizeText_ があれば使い、なければ代替 */
+function normalizeTextSafe_(v) {
+  if (typeof normalizeText_ === "function") return normalizeText_(v);
+  return String(v ?? "").replace(/\u3000/g, " ").trim().normalize("NFKC");
+}
+
+/** 月次J列：辞書補完（全月次シート） */
+function batchFillMonthlyJ_ByMaster() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheets = ss.getSheets();
+  let totalChanged = 0;
+
+  for (const sh of sheets) {
+    const name = sh.getName();
+    const isMonthly =
+      (typeof SETTINGS !== "undefined" && SETTINGS.MONTHLY_NAME_REGEX)
+        ? SETTINGS.MONTHLY_NAME_REGEX.test(name)
+        : /^\d{4}年\d{1,2}月$/.test(name);
+    if (!isMonthly) continue;
+    totalChanged += fillMonthlyJ_OnSheet_(sh);
+  }
+
+  SpreadsheetApp.getActive().toast(`月次J列の補完完了：変更 ${totalChanged} 件`);
+}
+
+/** 月次J列：辞書補完（アクティブシートのみ） */
+function batchFillActiveMonthlyJ_ByMaster() {
+  const sh   = SpreadsheetApp.getActiveSheet();
+  const name = sh.getName();
+
+  const isMonthly =
+    (typeof SETTINGS !== "undefined" && SETTINGS.MONTHLY_NAME_REGEX)
+      ? SETTINGS.MONTHLY_NAME_REGEX.test(name)
+      : /^\d{4}年\d{1,2}月$/.test(name);
+
+  if (!isMonthly) {
+    SpreadsheetApp.getActive().toast("月次シートではありません");
+    return;
+  }
+
+  const changed = fillMonthlyJ_OnSheet_(sh);
+  SpreadsheetApp.getActive().toast(`この月次J列の補完完了：変更 ${changed} 件`);
+}
+
+/** 月次1枚のJ列を処理（内部） */
+function fillMonthlyJ_OnSheet_(sh) {
+  const COL_J =
+    (typeof SETTINGS !== "undefined" && SETTINGS.MONTHLY_COL && SETTINGS.MONTHLY_COL.ADDRESS)
+      ? SETTINGS.MONTHLY_COL.ADDRESS
+      : 10;
+
+  const lastRow = sh.getLastRow();
+  if (lastRow < 2) return 0;
+
+  const range = sh.getRange(2, COL_J, lastRow - 1, 1);
+  const vals  = range.getValues();
+  let changed = 0;
+
+  for (let i = 0; i < vals.length; i++) {
+    const v = vals[i][0];
+    if (!v) continue;
+
+    let s = String(v);
+    if (typeof formatAddressForMonthly_ === "function") s = formatAddressForMonthly_(s);
+    else s = normalizeTextSafe_(s);
+
+    const filled = fillAddressByMaster_(s);
+
+    let final = filled;
+    if (typeof formatAddressForMonthly_ === "function") final = formatAddressForMonthly_(final);
+
+    if (final !== String(v)) {
+      vals[i][0] = final;
+      changed++;
+    }
+  }
+
+  if (changed) range.setValues(vals);
+  return changed;
+}
