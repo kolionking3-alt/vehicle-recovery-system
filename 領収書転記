@@ -1,0 +1,286 @@
+/*******************************************************
+ * 領収書転記.gs（完全版・アクティブシート自動判定）
+ *******************************************************/
+
+/*------------------------------------------------------
+ * メール → 担当者名 変換テーブル
+ *----------------------------------------------------*/
+const MAIL_TO_NAME_MAP_ = {
+  "orchidcoltd1997@gmail.com": "高野",
+  "snjmiki@gmail.com":         "酒造",
+  "matsumoto1000r@gmail.com":  "松本",
+  "kysnrt1018@gmail.com":      "成田",
+  "z39246609@gmail.com":       "小川",
+  "muratahonmachi@gmail.com":  "村田",
+};
+
+/*------------------------------------------------------
+ * 撤去費用と判定する金額パターン（円）
+ *----------------------------------------------------*/
+const TETTYO_AMOUNTS_ = new Set([2000, 2500, 3000, 4000, 5000]);
+
+/*------------------------------------------------------
+ * 領収書シートの列番号（1始まり）
+ *----------------------------------------------------*/
+const RECEIPT_COL_ = {
+  VEHICLE:  1,  // A列：号車
+  DATE:     2,  // B列：完了日
+  CONTENT:  3,  // C列：内容（住所）
+  PURPOSE:  4,  // D列：用途
+  AMOUNT:   5,  // E列：立替金
+  LINK:     6,  // F列：転記先
+  DRIVEUP:  7,  // G列：ドライブアップ
+  DRIVER:   8,  // H列：ドライバー
+};
+
+const RECEIPT_DATA_START_ROW_ = 5;
+
+/*------------------------------------------------------
+ * メインエントリ：transferToReceipt()
+ *----------------------------------------------------*/
+function transferToReceipt() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+
+  const monthlySheet = ss.getActiveSheet();
+  const monthlyName  = monthlySheet.getName();
+
+  if (!SETTINGS.MONTHLY_NAME_REGEX.test(monthlyName)) {
+    SpreadsheetApp.getUi().alert(
+      `現在開いているシート「${monthlyName}」は月次シートではありません。\n\n` +
+      `「2026年4月」のような月次シートを開いてから実行してください。`
+    );
+    return;
+  }
+
+  const receiptSheetName = `${monthlyName}領収書`;
+  const receiptSheet = ss.getSheetByName(receiptSheetName);
+  if (!receiptSheet) {
+    SpreadsheetApp.getUi().alert(
+      `領収書シート「${receiptSheetName}」が見つかりません。\n\n` +
+      `シート名が「${receiptSheetName}」になっているか確認してください。`
+    );
+    return;
+  }
+
+  const monthMatch = monthlyName.match(/\d{4}年(\d{1,2}月)/);
+  const monthStr   = monthMatch ? monthMatch[1] : null;
+
+  const driverMap = buildDriverMap_(ss, monthStr);
+
+  const dataStartRow = SETTINGS.MONTHLY_START_ROW;
+  const lastRow = monthlySheet.getLastRow();
+  if (lastRow < dataStartRow) {
+    SpreadsheetApp.getUi().alert("月次シートにデータがありません。");
+    return;
+  }
+
+  const fetchCols = Math.max(
+    SETTINGS.MONTHLY_COL.VEHICLE,
+    SETTINGS.MONTHLY_COL.ADDRESS,
+    SETTINGS.MONTHLY_COL_DATE,
+    SETTINGS.MONTHLY_COL.ADVANCE
+  );
+  const monthlyData = monthlySheet
+    .getRange(dataStartRow, 1, lastRow - dataStartRow + 1, fetchCols)
+    .getValues();
+
+  // ── 転記データを構築
+  const outputRows = [];
+
+  for (let i = 0; i < monthlyData.length; i++) {
+    const row = monthlyData[i];
+
+    const vehicleNo = normVehicle_(row[SETTINGS.MONTHLY_COL.VEHICLE - 1]);
+    if (!vehicleNo) continue;
+
+    // ★「5000円」のような文字列も数値に変換
+    const advanceAmount = Number(String(row[SETTINGS.MONTHLY_COL.ADVANCE - 1]).replace(/[^\d.]/g, "")) || 0;
+    if (advanceAmount === 0) continue;
+
+    const collectionDate = row[SETTINGS.MONTHLY_COL_DATE - 1];
+    const address        = String(row[SETTINGS.MONTHLY_COL.ADDRESS - 1] ?? "").trim();
+    const driverName     = driverMap[vehicleNo] ?? "";
+    const actualRowNum   = dataStartRow + i;
+    const linkValue      = `${monthlyName}#${actualRowNum}`;
+
+    const costTypes = determineCostTypes_(address, advanceAmount);
+
+    if (costTypes.length === 0) {
+      outputRows.push(buildReceiptRow_(vehicleNo, collectionDate, address, "", advanceAmount, linkValue, driverName));
+    } else {
+      for (const costType of costTypes) {
+        outputRows.push(buildReceiptRow_(vehicleNo, collectionDate, address, costType, advanceAmount, linkValue, driverName));
+      }
+    }
+  }
+
+  if (outputRows.length === 0) {
+    SpreadsheetApp.getUi().alert(
+      "転記対象のデータが見つかりませんでした。\n" +
+      "（月次O列が0円または空欄の行はスキップされます）"
+    );
+    return;
+  }
+
+  // ── 書き込み開始行
+  const writeRow = getNextEmptyRow_(receiptSheet);
+
+  // ── ★重複チェック：既存のF列（転記先）の値をSetに格納
+  const existingLinks = new Set();
+  if (writeRow > RECEIPT_DATA_START_ROW_) {
+    const existingData = receiptSheet
+      .getRange(RECEIPT_DATA_START_ROW_, RECEIPT_COL_.LINK, writeRow - RECEIPT_DATA_START_ROW_, 1)
+      .getValues();
+    existingData.forEach(r => {
+      if (r[0]) existingLinks.add(String(r[0]).trim());
+    });
+  }
+
+  // ── ★重複をフィルタリング
+  const filteredRows = outputRows.filter(row =>
+    !existingLinks.has(String(row[RECEIPT_COL_.LINK - 1]).trim())
+  );
+
+  if (filteredRows.length === 0) {
+    SpreadsheetApp.getUi().alert("転記対象のデータがすべて重複していました。スキップしました。");
+    return;
+  }
+
+  // ── まとめて書き込み（A〜H列）
+  receiptSheet
+    .getRange(writeRow, 1, filteredRows.length, 8)
+    .setValues(filteredRows);
+
+  // ── B列（完了日）の表示形式
+  receiptSheet
+    .getRange(writeRow, RECEIPT_COL_.DATE, filteredRows.length, 1)
+    .setNumberFormat("M/d");
+
+  // ── E列（立替金）の表示形式
+  receiptSheet
+    .getRange(writeRow, RECEIPT_COL_.AMOUNT, filteredRows.length, 1)
+    .setNumberFormat("¥#,##0");
+
+  SpreadsheetApp.getUi().alert(
+    `転記完了！\n` +
+    `「${receiptSheetName}」に ${filteredRows.length} 行を転記しました。\n` +
+    `（重複スキップ：${outputRows.length - filteredRows.length} 行）\n\n` +
+    `確認ポイント：\n` +
+    `・D列（用途）が空欄の行 → 手動で入力してください\n` +
+    `・区外で駐輪場代＋撤去費用がある行は2行に分けています\n` +
+    `・F列（転記先）に「${monthlyName}#行番号」を自動入力しました`
+  );
+}
+
+/*------------------------------------------------------
+ * 領収書1行分のデータ配列を作成（A〜H列）
+ *----------------------------------------------------*/
+function buildReceiptRow_(vehicleNo, collectionDate, address, purpose, amount, linkValue, driverName) {
+  const dateVal = (collectionDate instanceof Date && !isNaN(collectionDate))
+    ? collectionDate
+    : (collectionDate || "");
+
+  return [
+    vehicleNo,
+    dateVal,
+    address,
+    purpose,
+    amount,
+    linkValue,
+    "",
+    driverName,
+  ];
+}
+
+/*------------------------------------------------------
+ * 費用種別を判定して配列で返す
+ *----------------------------------------------------*/
+function determineCostTypes_(address, advanceAmount) {
+  const addr = String(address);
+  const hasBikeParking = /駐輪場|駐車場/.test(addr);
+  const hasStorage     = /保管所|集積所/.test(addr);
+  const isOutside      = is23KuOutside_(addr);
+  const isTettyoAmt    = TETTYO_AMOUNTS_.has(advanceAmount);
+
+  if (isOutside) {
+    if (hasBikeParking && hasStorage) return ["駐輪場代", "撤去費用"];
+    if (hasBikeParking)               return ["駐輪場代"];
+    if (hasStorage || isTettyoAmt)    return ["撤去費用"];
+    return ["高速料金"];
+  }
+
+  if (hasStorage || isTettyoAmt)          return ["撤去費用"];
+  if (hasBikeParking || advanceAmount > 0) return ["駐輪場代"];
+
+  return [];
+}
+
+/*------------------------------------------------------
+ * 23区外かどうかを判定
+ *----------------------------------------------------*/
+function is23KuOutside_(address) {
+  const addr = String(address);
+
+  if (/神奈川|埼玉|千葉|横浜|川崎|さいたま|大阪|愛知|福岡|北海道|京都|兵庫/.test(addr)) {
+    return true;
+  }
+  if (/[\u4E00-\u9FFF]{1,4}区/.test(addr)) {
+    return false;
+  }
+  return true;
+}
+
+/*------------------------------------------------------
+ * フォーム回答シートから「車両番号 → 担当者名」マップを作成
+ *----------------------------------------------------*/
+function buildDriverMap_(ss, monthStr) {
+  const map = {};
+  const formSheet = findFormSheet_(ss, monthStr);
+  if (!formSheet) {
+    Logger.log(`警告：フォームの回答${monthStr}シートが見つかりません。H列（ドライバー）は空欄になります。`);
+    return map;
+  }
+
+  const data = formSheet.getDataRange().getValues();
+  for (let i = 1; i < data.length; i++) {
+    const mail = String(data[i][SETTINGS.FORM_COL.SENDER - 1] ?? "")
+      .trim().toLowerCase();
+    const vehicleNo = normVehicle_(data[i][SETTINGS.FORM_COL.VEHICLE - 1]);
+    if (!vehicleNo || !mail) continue;
+    map[vehicleNo] = MAIL_TO_NAME_MAP_[mail] ?? mail;
+  }
+
+  return map;
+}
+
+/*------------------------------------------------------
+ * 対象月のフォーム回答シートを取得
+ *----------------------------------------------------*/
+function findFormSheet_(ss, monthStr) {
+  const sheets = ss.getSheets();
+  for (const sheet of sheets) {
+    const name = sheet.getName();
+    if (SETTINGS.FORM_SHEET_REGEX.test(name) && (!monthStr || name.includes(monthStr))) {
+      return sheet;
+    }
+  }
+  return ss.getSheetByName(SETTINGS.FORM_SHEET_NAME) ?? null;
+}
+
+/*------------------------------------------------------
+ * 領収書シートの次の空行番号を返す（A列で判定）
+ *----------------------------------------------------*/
+function getNextEmptyRow_(sheet) {
+  const start = RECEIPT_DATA_START_ROW_;
+  const last  = sheet.getLastRow();
+  if (last < start) return start;
+
+  const vals = sheet
+    .getRange(start, RECEIPT_COL_.VEHICLE, last - start + 2, 1)
+    .getValues();
+
+  for (let i = 0; i < vals.length; i++) {
+    if (!vals[i][0] && vals[i][0] !== 0) return start + i;
+  }
+  return last + 1;
+}
