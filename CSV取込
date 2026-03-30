@@ -1,0 +1,330 @@
+/*******************************************************
+ * CSV取込.gs（完全版 v17）
+ *
+ * ✅ B列：CSVのC列（依頼日時）を転記
+ * ✅ C列：至急の種類を転記・色分け
+ *    - 至急（本日回収希望）→ 濃いめの赤 #FF6666
+ *    - 至急（翌営業日回収了承）→ 薄い赤 #FF9999
+ * ✅ H列：車両番号（空欄の場合は「番号不明」として転記）
+ * ✅ J列：住所（整形後）
+ * ✅ K列・L列・N列：転記しない
+ *
+ * 【v15変更点】転記先月次シートの決定ルール変更
+ *    - 依頼日時が21日以降 → 翌月のシートへ転記
+ *    - 依頼日時が20日以下 → 当月のシートへ転記
+ *
+ * 【v16変更点】重複チェックを強化
+ *    - 車番＋依頼日時が両方一致 → 完全重複 → スキップ
+ *    - 車番一致＋P列が空の行あり → 未処理登録済み → スキップ
+ *    - 車番一致＋全行P列完了＋依頼日時違う → 新規案件 → 追記OK
+ *
+ * 【v17変更点】日時の比較フォーマットを統一
+ *    - B列がDateオブジェクトで保存されていても正しく比較できるよう
+ *      _normalizeDateTimeStr_() で統一フォーマットに変換
+ *
+ * 【転記判断ルール】
+ *   車番あり：
+ *     月次H列に同一車番が存在しない → 新規追記
+ *     同一車番＋同一依頼日時あり   → 完全重複スキップ
+ *     同一車番＋P列空の行あり      → 未処理登録済みスキップ
+ *     同一車番＋全部完了済み       → 新規案件として追記
+ *
+ *   車番なし（番号不明）：
+ *     月次J列に同一住所が存在しない → 「番号不明」として新規追記
+ *     月次J列に同一住所あり        → スキップ
+ *
+ * ✅ 処理済みCSVは「処理済み」フォルダへ自動移動
+ *******************************************************/
+
+const CSV_IMPORT_FOLDER_ID = "1IPhrLE3cyYdIl4IBJAfEO5gIG1gwn2aS";
+const CSV_DONE_FOLDER_ID   = "1ZHCxf3kh9urk1TDj8cCYhFJ4yH62TnJA";
+
+const CSV_URGENT_TODAY_COLOR    = "#FF6666";
+const CSV_URGENT_TOMORROW_COLOR = "#FF9999";
+
+const CSV_UNKNOWN_VEHICLE = "番号不明";
+
+/*******************************************************
+ * 日時文字列を統一フォーマット「YYYY/M/D H:MM」に変換
+ * Dateオブジェクト・文字列どちらにも対応
+ *******************************************************/
+function _normalizeDateTimeStr_(v) {
+  if (!v) return "";
+
+  // Dateオブジェクトの場合
+  if (v instanceof Date) {
+    return `${v.getFullYear()}/${v.getMonth()+1}/${v.getDate()} ${v.getHours()}:${String(v.getMinutes()).padStart(2,"0")}`;
+  }
+
+  const s = _toStr_(v);
+  if (!s) return "";
+
+  // 既に「YYYY/M/D H:MM」形式の場合はそのまま
+  if (/^\d{4}\/\d{1,2}\/\d{1,2} \d{1,2}:\d{2}$/.test(s)) return s;
+
+  // ISO形式「2026-03-27T09:52:00」の場合
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
+  if (m) {
+    return `${m[1]}/${Number(m[2])}/${Number(m[3])} ${Number(m[4])}:${m[5]}`;
+  }
+
+  return s;
+}
+
+/*******************************************************
+ * 至急の種類を判定
+ *******************************************************/
+function _classifyUrgency_(urgency) {
+  const u = _toStr_(urgency);
+  if (u.includes("本日")) {
+    return { isUrgent: true, label: "至急(本日)", color: CSV_URGENT_TODAY_COLOR };
+  }
+  if (u.includes("翌営業日") || u.includes("翌日")) {
+    return { isUrgent: true, label: "至急(翌営業日)", color: CSV_URGENT_TOMORROW_COLOR };
+  }
+  if (u.includes("至急") || u.includes("緊急")) {
+    return { isUrgent: true, label: "至急", color: CSV_URGENT_TOMORROW_COLOR };
+  }
+  return { isUrgent: false, label: "", color: null };
+}
+
+/*******************************************************
+ * メイン：CSV取込フォルダを監視して月次に転記
+ *******************************************************/
+function importCsvToMonthly() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+
+  let importFolder, doneFolder;
+  try {
+    importFolder = DriveApp.getFolderById(CSV_IMPORT_FOLDER_ID);
+    doneFolder   = DriveApp.getFolderById(CSV_DONE_FOLDER_ID);
+  } catch (err) {
+    console.error(`フォルダが見つかりません: ${err}`);
+    return;
+  }
+
+  const files = importFolder.getFilesByType(MimeType.CSV);
+  if (!files.hasNext()) {
+    console.log("取込対象のCSVファイルなし");
+    return;
+  }
+
+  while (files.hasNext()) {
+    const file = files.next();
+    console.log(`処理開始: ${file.getName()}`);
+    try {
+      _processCsvFile_(ss, file);
+      doneFolder.addFile(file);
+      importFolder.removeFile(file);
+      console.log(`処理完了・移動: ${file.getName()}`);
+    } catch (err) {
+      console.error(`処理エラー ${file.getName()}: ${err}`);
+    }
+  }
+}
+
+/*******************************************************
+ * CSVファイル1件を処理
+ *******************************************************/
+function _processCsvFile_(ss, file) {
+  const content = file.getBlob().getDataAsString("UTF-8");
+  const rows    = Utilities.parseCsv(content);
+
+  if (rows.length < 2) { console.log("データなし"); return; }
+
+  const dataRows = rows.slice(1).filter(r => r.some(c => c.trim() !== ""));
+  if (dataRows.length === 0) { console.log("有効データなし"); return; }
+
+  const firstDate = _parseDateFromCsv_(dataRows[0][2]);
+  if (!firstDate) { console.error("日時解析失敗"); return; }
+
+  const monthlyName = getTargetMonthSheetName_(firstDate);
+  const monthlySh   = ss.getSheetByName(monthlyName);
+  if (!monthlySh) { console.error(`月次シート「${monthlyName}」なし`); return; }
+
+  const startRow   = SETTINGS.MONTHLY_START_ROW || 7;
+  const colVehicle = (SETTINGS.MONTHLY_COL && SETTINGS.MONTHLY_COL.VEHICLE)
+    ? SETTINGS.MONTHLY_COL.VEHICLE : 8;
+
+  const monthlyState = _buildMonthlyState_(monthlySh, startRow, colVehicle);
+
+  let writeRow     = _findAppendRowForCsv_(monthlySh, startRow, colVehicle);
+  let insertCount  = 0;
+  let skipCount    = 0;
+  let unknownCount = 0;
+
+  for (const row of dataRows) {
+    const requestDt = _toStr_(row[2]);  // C列: 依頼日時 → B列へ
+    const urgency   = _toStr_(row[3]);  // D列: 緊急度   → C列へ
+    const address   = _toStr_(row[10]); // K列: 回収先住所 → J列へ
+
+    const rawVehicle = normVehicle_(row[8] || "");
+    const vehicleNo  = rawVehicle || CSV_UNKNOWN_VEHICLE;
+    const addrFixed  = applyAddressMasterIfAvailable_(address);
+
+    // ★ dateTimeStr を重複チェックより先に生成
+    const dateObj = _parseDateFromCsv_(requestDt);
+    const dateTimeStr = dateObj
+      ? _normalizeDateTimeStr_(dateObj)
+      : requestDt;
+
+    if (rawVehicle) {
+      // ── 車番あり：重複チェック ──
+      if (_checkVehicleInMonthly_(monthlyState, rawVehicle, dateTimeStr) === "skip") {
+        skipCount++;
+        console.log(`スキップ（車番重複）: ${rawVehicle} / ${dateTimeStr}`);
+        continue;
+      }
+    } else {
+      // ── 車番なし：住所で重複チェック ──
+      if (_checkAddressInMonthly_(monthlyState, addrFixed) === "skip") {
+        skipCount++;
+        console.log(`スキップ（住所重複・番号不明）: ${addrFixed}`);
+        continue;
+      }
+      unknownCount++;
+      console.log(`車番なし → 「番号不明」として転記（依頼日時: ${requestDt}）`);
+    }
+
+    // 至急判定
+    const urgencyInfo = _classifyUrgency_(urgency);
+
+    // B列：依頼日時
+    monthlySh.getRange(writeRow, 2).setValue(dateTimeStr);
+
+    // C列：至急のみ書き込み・色付け
+    if (urgencyInfo.isUrgent) {
+      monthlySh.getRange(writeRow, 3)
+        .setValue(urgencyInfo.label)
+        .setBackground(urgencyInfo.color);
+    }
+
+    // H列：車両番号
+    monthlySh.getRange(writeRow, 8).setValue(vehicleNo);
+
+    // J列：住所
+    monthlySh.getRange(writeRow, 10).setValue(addrFixed);
+
+    // 転記した内容をstateに追加（同一CSV内の重複も防ぐ）
+    monthlyState.push({
+      vehicle:   rawVehicle || "",
+      requestDt: dateTimeStr,
+      address:   addrFixed,
+      hasKLM:    false,
+      hasP:      false
+    });
+
+    insertCount++;
+    writeRow++;
+  }
+
+  console.log(`転記完了 → 新規:${insertCount}件 / スキップ:${skipCount}件 / 番号不明:${unknownCount}件`);
+}
+
+/*******************************************************
+ * 月次シートの状態を配列で返す
+ *******************************************************/
+function _buildMonthlyState_(monthlySh, startRow, colVehicle) {
+  const last = monthlySh.getLastRow();
+  if (last < startRow) return [];
+
+  const num  = last - startRow + 1;
+  const colB = 2;  // B列：依頼日時
+  const colJ = 10; // J列：住所
+  const colK = 11; // K列：回収日
+  const colL = 12; // L列：回収時刻
+  const colM = 13; // M列：返却ポート
+  const colP = 16; // P列：完了・キャンセル
+
+  const vVals = monthlySh.getRange(startRow, colVehicle, num, 1).getValues().flat();
+  const bVals = monthlySh.getRange(startRow, colB,       num, 1).getValues().flat();
+  const jVals = monthlySh.getRange(startRow, colJ,       num, 1).getValues().flat();
+  const kVals = monthlySh.getRange(startRow, colK,       num, 1).getValues().flat();
+  const lVals = monthlySh.getRange(startRow, colL,       num, 1).getValues().flat();
+  const mVals = monthlySh.getRange(startRow, colM,       num, 1).getValues().flat();
+  const pVals = monthlySh.getRange(startRow, colP,       num, 1).getValues().flat();
+
+  const state = [];
+  for (let i = 0; i < num; i++) {
+    const vehicle = normVehicle_(vVals[i] || "");
+    const address = _toStr_(jVals[i]);
+    if (!vehicle && !address) continue;
+    state.push({
+      vehicle,
+      requestDt: _normalizeDateTimeStr_(bVals[i]), // ★ v17：統一フォーマットで保存
+      address,
+      hasKLM: !_isBlank_(kVals[i]) || !_isBlank_(lVals[i]) || !_isBlank_(mVals[i]),
+      hasP:   !_isBlank_(pVals[i])
+    });
+  }
+  return state;
+}
+
+/*******************************************************
+ * 車番の重複チェック（v17）
+ * "skip"   → 転記不要
+ * "append" → 新規として末尾追記
+ *******************************************************/
+function _checkVehicleInMonthly_(monthlyState, vehicleNo, dateTimeStr) {
+  const matches = monthlyState.filter(r => r.vehicle === vehicleNo);
+  if (matches.length === 0) return "append";
+
+  // ① 車番＋依頼日時が完全一致 → 完全重複 → スキップ
+  if (dateTimeStr && matches.some(r => r.requestDt === dateTimeStr)) return "skip";
+
+  // ② P列が空の行が1つでもある → 未処理・作業中 → スキップ
+  if (matches.some(r => !r.hasP)) return "skip";
+
+  // ③ 全行P列完了 かつ 日時も違う → 新規案件 → 追記OK
+  return "append";
+}
+
+/*******************************************************
+ * 住所の重複チェック（番号不明用）
+ *******************************************************/
+function _checkAddressInMonthly_(monthlyState, address) {
+  if (!address) return "append";
+  const norm = address.replace(/\s+/g, "");
+  const matches = monthlyState.filter(r =>
+    r.address && r.address.replace(/\s+/g, "") === norm
+  );
+  if (matches.length === 0) return "append";
+  return "skip";
+}
+
+/*******************************************************
+ * 月次末尾追記行を返す
+ *******************************************************/
+function _findAppendRowForCsv_(monthlySh, startRow, colVehicle) {
+  const last = Math.max(monthlySh.getLastRow(), startRow);
+  const num  = last - startRow + 1;
+  if (num <= 0) return startRow;
+  const vals = monthlySh.getRange(startRow, colVehicle, num, 1).getValues();
+  for (let i = vals.length - 1; i >= 0; i--) {
+    if (!_isBlank_(vals[i][0])) return startRow + i + 1;
+  }
+  return startRow;
+}
+
+/*******************************************************
+ * CSVの依頼日時をDateに変換
+ *******************************************************/
+function _parseDateFromCsv_(v) {
+  if (!v) return null;
+  const m = _toStr_(v).match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
+  if (m) return new Date(
+    Number(m[1]), Number(m[2]) - 1, Number(m[3]),
+    Number(m[4]), Number(m[5])
+  );
+  return null;
+}
+
+/*******************************************************
+ * 手動実行用
+ *******************************************************/
+function importCsvNow() {
+  importCsvToMonthly();
+  SpreadsheetApp.getUi().alert(
+    "CSV取込完了！\nApps Scriptの実行ログで件数を確認できます。"
+  );
+}
