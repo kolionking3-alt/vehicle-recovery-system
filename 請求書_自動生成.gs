@@ -576,14 +576,21 @@ function _toWareki_(year, month) {
 
 function _formatDateVal2_(val) {
   if (!val) return "";
+  const toWarekiShort_ = (year, month, day) => {
+    if (year >= 2019) return `R${year - 2018}.${month}.${day}`;
+    return `${year}.${month}.${day}`;
+  };
+
   if (val instanceof Date) {
-    const y = val.getFullYear() - 2018;
-    return `R${y}.${val.getMonth() + 1}.${val.getDate()}`;
+    return toWarekiShort_(val.getFullYear(), val.getMonth() + 1, val.getDate());
   }
   const m = String(val).match(/(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})/);
   if (m) {
-    const y = parseInt(m[1], 10) - 2018;
-    return `R${y}.${parseInt(m[2], 10)}.${parseInt(m[3], 10)}`;
+    return toWarekiShort_(
+      parseInt(m[1], 10),
+      parseInt(m[2], 10),
+      parseInt(m[3], 10)
+    );
   }
   return String(val).split(" ")[0];
 }

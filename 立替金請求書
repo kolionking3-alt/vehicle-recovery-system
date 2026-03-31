@@ -166,15 +166,11 @@ function savePdfToStaffFolder_(ss, coverSheet, detailSheet, monthName, staffName
 
     const ssId      = ss.getId();
     const token     = ScriptApp.getOAuthToken();
-    const coverGid  = coverSheet.getSheetId();
-    const detailGid = detailSheet.getSheetId();
-
     const url =
       `https://docs.google.com/spreadsheets/d/${ssId}/export?` +
       `exportFormat=pdf&format=pdf&size=A4&portrait=true` +
       `&fitw=true&sheetnames=false&printtitle=false` +
-      `&pagenumbers=false&gridlines=false&fzr=false` +
-      `&gid=${coverGid}&gid=${detailGid}`;
+      `&pagenumbers=false&gridlines=false&fzr=false`;
 
     const response = UrlFetchApp.fetch(url, {
       headers: { Authorization: `Bearer ${token}` },
