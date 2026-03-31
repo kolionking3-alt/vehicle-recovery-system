@@ -299,7 +299,7 @@ function buildCoverSheet_(sheet, monthName, count, billedAmount, staffName) {
 
   // 行9：★作成者（TELの下・右寄せ）
   sheet.setRowHeight(9, 18);
-  sheet.getRange("H9:I9").merge()
+  sheet.getRange("I9")
     .setValue(`作成者：${staffName}`)
     .setFontSize(9).setHorizontalAlignment("right").setVerticalAlignment("middle");
 
@@ -452,15 +452,15 @@ function buildDetailSheet_(sheet, monthName, rows, billedAmount, staffName) {
 
     if (isPageEnd && !isLastRow) {
       sheet.setRowHeight(writeRow, 20);
-      sheet.getRange(writeRow, 5)
+      sheet.getRange(writeRow, 4)
         .setValue("小計（このページ）")
         .setFontWeight("bold").setHorizontalAlignment("right")
         .setBackground("#EAF0FF").setFontSize(10);
-      sheet.getRange(writeRow, 6)
+      sheet.getRange(writeRow, 5)
         .setValues([[pageAmount]])
         .setNumberFormat("#,##0").setHorizontalAlignment("right")
         .setFontWeight("bold").setBackground("#EAF0FF").setFontSize(10);
-      sheet.getRange(writeRow, 7, 1, 2).clearContent().setBackground(null);
+      sheet.getRange(writeRow, 6, 1, 3).clearContent().setBackground(null);
       sheet.getRange(writeRow, 2, 1, 5)
         .setBorder(true, true, true, true, null, null,
           "#1B2F5E", SpreadsheetApp.BorderStyle.SOLID);
@@ -479,11 +479,11 @@ function buildDetailSheet_(sheet, monthName, rows, billedAmount, staffName) {
     .setValue("小計")
     .setFontWeight("bold").setHorizontalAlignment("right")
     .setBackground("#D9E1F2").setFontSize(10);
-  sheet.getRange(writeRow, 6)
+  sheet.getRange(writeRow, 5)
     .setValues([[billedAmount]])
     .setNumberFormat("#,##0").setHorizontalAlignment("right")
     .setFontWeight("bold").setBackground("#D9E1F2").setFontSize(10);
-  sheet.getRange(writeRow, 7, 1, 2).clearContent().setBackground(null);
+  sheet.getRange(writeRow, 6, 1, 3).clearContent().setBackground(null);
   sheet.getRange(writeRow, 2, 1, 5)
     .setBorder(true, true, true, true, null, null,
       "#1B2F5E", SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
@@ -496,13 +496,13 @@ function buildDetailSheet_(sheet, monthName, rows, billedAmount, staffName) {
     .setFontWeight("bold").setFontSize(11)
     .setHorizontalAlignment("right")
     .setBackground("#1B2F5E").setFontColor("#FFFFFF");
-  sheet.getRange(writeRow, 6)
+  sheet.getRange(writeRow, 5)
     .setValue(billedAmount)
     .setNumberFormat("#,##0")
     .setHorizontalAlignment("right")
     .setFontWeight("bold").setFontSize(13)
     .setBackground("#1B2F5E").setFontColor("#FFFFFF");
-  sheet.getRange(writeRow, 7, 1, 2).clearContent().setBackground(null);
+  sheet.getRange(writeRow, 6, 1, 3).clearContent().setBackground(null);
   sheet.getRange(writeRow, 2, 1, 5)
     .setBorder(true, true, true, true, null, null,
       "#1B2F5E", SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
