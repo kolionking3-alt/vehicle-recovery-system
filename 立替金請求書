@@ -9,7 +9,7 @@ const INVOICE_SETTINGS_ = {
   CLIENT_NAME:  "モーリスコーポレーション株式会社",
   ISSUER_NAME:  "株式会社 コレカ",
   ISSUER_REG:   "登録番号　T4011102016879",
-  ISSUER_ZIP:   "〒114-0015　東京都北区中里 3-11-9",
+  ISSUER_ZIP:   "〒170-0004　東京都豊島区北大塚1-22-3　パークサイドビル2F",
   ISSUER_TEL:   "TEL 03-6630-2624",
   BANK_INFO:    "みずほ銀行　第五集中支店　普通　3938640",
   TAX_RATE: 0.10,

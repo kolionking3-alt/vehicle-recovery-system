@@ -16,7 +16,7 @@ const INV2 = {
   // 【自社情報】
   COMPANY_NAME  : "株式会社 コレカ",
   COMPANY_REG   : "登録番号　T4011102016879",
-  COMPANY_ADDR  : "〒114-0015　東京都北区中里3-11-9",
+  COMPANY_ADDR  : "〒170-0004　東京都豊島区北大塚1-22-3　パークサイドビル2F",
   COMPANY_TEL   : "TEL　03-6630-2624",
 
   // 【振込先】
