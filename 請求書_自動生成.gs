@@ -67,6 +67,20 @@ const AREA2_KEYWORDS = ["エリア2"];
 function generateInvoiceFromMonthly() {
   const ui = SpreadsheetApp.getUi();
   const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const activeSh = ss.getActiveSheet();
+
+  // 領収書シート上で月次請求書ボタンが押された場合の誤操作ガード
+  if (activeSh && /領収書$/.test(activeSh.getName())) {
+    const goAdvance = ui.alert(
+      "立替金請求書の作成ですか？",
+      "現在「領収書」シートを開いています。\n立替金請求書を作成する場合は、領収書用処理（createInvoice）を実行します。",
+      ui.ButtonSet.YES_NO
+    );
+    if (goAdvance === ui.Button.YES) {
+      createInvoice();
+    }
+    return;
+  }
 
   // ── ①担当者を選ばせる ──
   const staffName = _selectStaff2_();
