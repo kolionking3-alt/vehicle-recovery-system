@@ -153,6 +153,7 @@ function selectStaff_() {
  * PDFを担当者フォルダに保存
  *----------------------------------------------------*/
 function savePdfToStaffFolder_(ss, coverSheet, detailSheet, monthName, staffName) {
+  let tmpId = null;
   try {
     let parentFolder;
     if (INVOICE_SETTINGS_.PDF_ROOT_FOLDER_ID) {
@@ -164,10 +165,27 @@ function savePdfToStaffFolder_(ss, coverSheet, detailSheet, monthName, staffName
     const pdfRoot    = getOrCreateFolder_(parentFolder, "請求書PDF");
     const staffFolder = getOrCreateFolder_(pdfRoot, staffName);
 
-    const ssId      = ss.getId();
-    const token     = ScriptApp.getOAuthToken();
+    // 元ブック全体をPDF化すると、シート数が多い場合に極端に遅くなるため、
+    // 対象2シートのみを一時ブックへ複製してからPDF出力する。
+    const tmpSs = SpreadsheetApp.create(`tmp_${monthName}_invoice_${Date.now()}`);
+    tmpId = tmpSs.getId();
+
+    // create直後のデフォルトシートを削除（後で2枚をコピー）
+    const defaultSh = tmpSs.getSheets()[0];
+    tmpSs.deleteSheet(defaultSh);
+
+    const copiedCover = coverSheet.copyTo(tmpSs).setName("表紙");
+    const copiedDetail = detailSheet.copyTo(tmpSs).setName("明細");
+    tmpSs.setActiveSheet(copiedCover);
+    tmpSs.moveActiveSheet(1);
+    tmpSs.setActiveSheet(copiedDetail);
+    tmpSs.moveActiveSheet(2);
+    SpreadsheetApp.flush();
+    Utilities.sleep(800);
+
+    const token = ScriptApp.getOAuthToken();
     const url =
-      `https://docs.google.com/spreadsheets/d/${ssId}/export?` +
+      `https://docs.google.com/spreadsheets/d/${tmpId}/export?` +
       `exportFormat=pdf&format=pdf&size=A4&portrait=true` +
       `&fitw=true&sheetnames=false&printtitle=false` +
       `&pagenumbers=false&gridlines=false&fzr=false`;
@@ -179,14 +197,22 @@ function savePdfToStaffFolder_(ss, coverSheet, detailSheet, monthName, staffName
 
     if (response.getResponseCode() !== 200) {
       Logger.log("PDF取得失敗: HTTP " + response.getResponseCode());
+      if (tmpId) DriveApp.getFileById(tmpId).setTrashed(true);
       return null;
     }
 
     const dateStr  = Utilities.formatDate(new Date(), "Asia/Tokyo", "yyyyMMdd");
     const fileName = `${monthName}請求書_${staffName}_${dateStr}.pdf`;
-    return staffFolder.createFile(response.getBlob().setName(fileName));
+    const pdfFile = staffFolder.createFile(response.getBlob().setName(fileName));
+    if (tmpId) DriveApp.getFileById(tmpId).setTrashed(true);
+    return pdfFile;
 
   } catch (e) {
+    if (tmpId) {
+      try {
+        DriveApp.getFileById(tmpId).setTrashed(true);
+      } catch (_) {}
+    }
     Logger.log("PDF保存エラー: " + e.message);
     return null;
   }
