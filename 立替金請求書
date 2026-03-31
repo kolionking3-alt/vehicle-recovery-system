@@ -479,11 +479,12 @@ function buildDetailSheet_(sheet, monthName, rows, billedAmount, staffName) {
     .setValue("小計")
     .setFontWeight("bold").setHorizontalAlignment("right")
     .setBackground("#D9E1F2").setFontSize(10);
-  sheet.getRange(writeRow, 5)
+  sheet.getRange(writeRow, 6)
     .setValues([[billedAmount]])
     .setNumberFormat("#,##0").setHorizontalAlignment("right")
     .setFontWeight("bold").setBackground("#D9E1F2").setFontSize(10);
-  sheet.getRange(writeRow, 6, 1, 3).clearContent().setBackground(null);
+  sheet.getRange(writeRow, 5).clearContent().setBackground(null);
+  sheet.getRange(writeRow, 7, 1, 2).clearContent().setBackground(null);
   sheet.getRange(writeRow, 2, 1, 5)
     .setBorder(true, true, true, true, null, null,
       "#1B2F5E", SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
@@ -496,13 +497,14 @@ function buildDetailSheet_(sheet, monthName, rows, billedAmount, staffName) {
     .setFontWeight("bold").setFontSize(11)
     .setHorizontalAlignment("right")
     .setBackground("#1B2F5E").setFontColor("#FFFFFF");
-  sheet.getRange(writeRow, 5)
+  sheet.getRange(writeRow, 6)
     .setValue(billedAmount)
     .setNumberFormat("#,##0")
     .setHorizontalAlignment("right")
     .setFontWeight("bold").setFontSize(13)
     .setBackground("#1B2F5E").setFontColor("#FFFFFF");
-  sheet.getRange(writeRow, 6, 1, 3).clearContent().setBackground(null);
+  sheet.getRange(writeRow, 5).clearContent().setBackground("#1B2F5E");
+  sheet.getRange(writeRow, 7, 1, 2).clearContent().setBackground(null);
   sheet.getRange(writeRow, 2, 1, 5)
     .setBorder(true, true, true, true, null, null,
       "#1B2F5E", SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
