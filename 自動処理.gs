@@ -344,7 +344,7 @@ function findReceiptWriteRow_(sh, startRow) {
 /*******************************************************
  * 領収書：O列 → 領収書シートへ追記（重複防止）
  *******************************************************/
-function appendReceiptIfNeededMonthly_(ss, targetSheetName, vehicleNo, driverName, expenseVal, sourceRow) {
+function appendReceiptIfNeededMonthly_(ss, targetSheetName, vehicleNo, driverName, expenseVal, sourceRow, collectionDate, address, purpose) {
   if (_isBlank_(expenseVal)) return;
 
   const receiptName = `${targetSheetName}領収書`;
@@ -371,7 +371,12 @@ function appendReceiptIfNeededMonthly_(ss, targetSheetName, vehicleNo, driverNam
 
   const writeRow = findReceiptWriteRow_(sh, startRow);
   sh.getRange(writeRow, 1, 1, 6).setValues([[
-    vehicleNo, driverName || "", "", "", expenseVal, key
+    vehicleNo,
+    collectionDate || "",
+    address || "",
+    purpose || "",
+    expenseVal,
+    key
   ]]);
 }
 
@@ -389,11 +394,29 @@ function processReceiptRow_(monthlySh, row) {
   if (_isBlank_(vehicleNoRaw)) return;
 
   const vehicleNo = normVehicle_(vehicleNoRaw);
-  appendReceiptIfNeededMonthly_(ss, sheetName, vehicleNo, "", expenseVal, row);
+  const colDate = SETTINGS.MONTHLY_COL_DATE || 11;
+  const colAddress = (SETTINGS.MONTHLY_COL && SETTINGS.MONTHLY_COL.ADDRESS) ? SETTINGS.MONTHLY_COL.ADDRESS : 10;
+  const collectionDate = monthlySh.getRange(row, colDate).getValue();
+  const addressRaw = monthlySh.getRange(row, colAddress).getValue();
+  const address = _isBlank_(addressRaw) ? "" : String(addressRaw).trim();
+  const purpose = inferReceiptPurpose_(address, expenseVal);
+
+  appendReceiptIfNeededMonthly_(ss, sheetName, vehicleNo, "", expenseVal, row, collectionDate, address, purpose);
 
   monthlySh.getRange(row, colAdvance)
     .setBackground(SETTINGS.RECEIPT_DONE_COLOR || TRANSFER_DONE_COLOR)
     .setNote(`領収書へ転記済み：${new Date().toLocaleString()}（key:${sheetName}#${row}）`);
+}
+
+function inferReceiptPurpose_(address, amount) {
+  const addr = String(address || "");
+  const hasParking = /駐輪場|駐車場/.test(addr);
+  const hasStorage = /保管所|集積所/.test(addr);
+  const numericAmount = Number(String(amount).replace(/[^\d.]/g, "")) || 0;
+
+  if (hasStorage || [2000, 2500, 3000, 4000, 5000].includes(numericAmount)) return "撤去費用";
+  if (hasParking || numericAmount > 0) return "駐輪場代";
+  return "";
 }
 
 /*******************************************************
