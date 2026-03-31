@@ -29,9 +29,6 @@ const INV2 = {
   COL_STATUS    : 16,  // P列：回収状況（キャンセル判定）
   DATA_START_ROW: 7,   // データ開始行
 
-  // 【PDF保存先フォルダID】
-  OUTPUT_FOLDER_ID : "1-lw5H-kQWnyd0p9vEZjgkD-5_h-N8DMc",
-
   // 【角印画像のファイルID】
   STAMP_FILE_ID : "1euM11NW7PxBew9W4AOW7j0Ta3DeYvEOR",
 
@@ -381,7 +378,7 @@ function _buildCoverSheet2_(sh, items, year, month, totalFare, totalTax, totalAl
     .setBorder(true, true, true, true, false, false,
                navy, SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
 
-  sh.getRange("E11:H11").merge()
+  sh.getRange("E11:I11").merge()
     .setValue(`¥ ${totalAll.toLocaleString()}`)
     .setFontSize(22).setFontWeight("bold").setFontColor(navy)
     .setBackground(`#${INV2.COLOR_LIGHT}`)
@@ -525,17 +522,17 @@ function _buildDetailSheet2_(sh, pageData, pageIdx, totalPages, year, month, sta
  *******************************************************/
 function _savePdf2_(ss, title, staffName) {
   try {
-    // 親フォルダ取得
-    const rootFolder  = DriveApp.getFolderById(INV2.OUTPUT_FOLDER_ID);
-
-    // 担当者フォルダを取得 or 作成
-    const staffFolder = _getOrCreateFolder2_(rootFolder, staffName);
+    // マイドライブ直下の「請求書PDF」へ保存
+    const myDriveRoot = DriveApp.getRootFolder();
+    const saveFolder  = _getOrCreateFolder2_(myDriveRoot, "請求書PDF");
 
     const url =
       `https://docs.google.com/spreadsheets/d/${ss.getId()}/export?` +
       "exportFormat=pdf&format=pdf&size=A4&portrait=false" +
       "&fitw=true&sheetnames=false&printtitle=false" +
-      "&pagenumbers=false&gridlines=false&fzr=false";
+      "&pagenumbers=false&gridlines=false&fzr=false" +
+      "&horizontal_alignment=CENTER&vertical_alignment=TOP" +
+      "&top_margin=0.50&bottom_margin=0.50&left_margin=0.50&right_margin=0.50";
 
     const res = UrlFetchApp.fetch(url, {
       headers: { Authorization: `Bearer ${ScriptApp.getOAuthToken()}` },
@@ -549,7 +546,7 @@ function _savePdf2_(ss, title, staffName) {
 
     const date     = Utilities.formatDate(new Date(), "Asia/Tokyo", "yyyyMMdd");
     const fileName = `${title}_${staffName}_${date}.pdf`;
-    return staffFolder.createFile(res.getBlob().setName(fileName));
+    return saveFolder.createFile(res.getBlob().setName(fileName));
 
   } catch (e) {
     console.error(`PDF保存エラー: ${e}`);
