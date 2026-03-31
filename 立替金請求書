@@ -189,7 +189,7 @@ function savePdfToStaffFolder_(ss, coverSheet, detailSheet, monthName, staffName
     const token = ScriptApp.getOAuthToken();
     const url =
       `https://docs.google.com/spreadsheets/d/${tmpId}/export?` +
-      `exportFormat=pdf&format=pdf&size=A4&portrait=true` +
+      `exportFormat=pdf&format=pdf&size=A4&portrait=false` +
       `&fitw=true&sheetnames=false&printtitle=false` +
       `&pagenumbers=false&gridlines=false&fzr=false`;
 
@@ -384,7 +384,7 @@ function buildDetailSheet_(sheet, monthName, rows, billedAmount, staffName) {
   sheet.setColumnWidth(3, 80);
   sheet.setColumnWidth(4, 280);
   sheet.setColumnWidth(5, 100);
-  sheet.setColumnWidth(6, 100);
+  sheet.setColumnWidth(6, 120);
   sheet.setColumnWidth(7, 20);
   sheet.setColumnWidth(8, 20);
   sheet.setColumnWidth(9, 20);
@@ -452,15 +452,15 @@ function buildDetailSheet_(sheet, monthName, rows, billedAmount, staffName) {
 
     if (isPageEnd && !isLastRow) {
       sheet.setRowHeight(writeRow, 20);
-      sheet.getRange(writeRow, 4)
+      sheet.getRange(writeRow, 5)
         .setValue("小計（このページ）")
         .setFontWeight("bold").setHorizontalAlignment("right")
         .setBackground("#EAF0FF").setFontSize(10);
-      sheet.getRange(writeRow, 5)
+      sheet.getRange(writeRow, 6)
         .setValues([[pageAmount]])
         .setNumberFormat("#,##0").setHorizontalAlignment("right")
         .setFontWeight("bold").setBackground("#EAF0FF").setFontSize(10);
-      sheet.getRange(writeRow, 6, 1, 3).clearContent().setBackground(null);
+      sheet.getRange(writeRow, 7, 1, 2).clearContent().setBackground(null);
       sheet.getRange(writeRow, 2, 1, 5)
         .setBorder(true, true, true, true, null, null,
           "#1B2F5E", SpreadsheetApp.BorderStyle.SOLID);
