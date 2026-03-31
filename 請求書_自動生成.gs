@@ -432,12 +432,12 @@ function _buildDetailSheet2_(sh, pageData, pageIdx, totalPages, year, month, sta
   sh.getRange("B2:D2").merge()
     .setValue(`請求書　明細　（${pageIdx + 1}/${totalPages}ページ）　${wareki}分`)
     .setFontSize(12).setFontWeight("bold")
-    .setFontColor("#FFFFFF").setBackground(navy)
+    .setFontColor("#222222").setBackground(null)
     .setHorizontalAlignment("left").setVerticalAlignment("middle");
   sh.getRange("E2:G2").merge()
     .setValue(`作成者：${staffName}`)
     .setFontSize(10).setFontWeight("bold")
-    .setFontColor("#FFFFFF").setBackground(navy)
+    .setFontColor("#222222").setBackground(null)
     .setHorizontalAlignment("right").setVerticalAlignment("middle");
 
   // ヘッダー行
