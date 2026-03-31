@@ -299,7 +299,7 @@ function buildCoverSheet_(sheet, monthName, count, billedAmount, staffName) {
 
   // 行9：★作成者（TELの下・右寄せ）
   sheet.setRowHeight(9, 18);
-  sheet.getRange("I9")
+  sheet.getRange("G9:I9").merge()
     .setValue(`作成者：${staffName}`)
     .setFontSize(9).setHorizontalAlignment("right").setVerticalAlignment("middle");
 
