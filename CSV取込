@@ -324,7 +324,13 @@ function _parseDateFromCsv_(v) {
  *******************************************************/
 function importCsvNow() {
   importCsvToMonthly();
-  SpreadsheetApp.getUi().alert(
-    "CSV取込完了！\nApps Scriptの実行ログで件数を確認できます。"
-  );
+  // メニュー実行時のみアラート表示（時間主導トリガーではUI不可）
+  try {
+    SpreadsheetApp.getUi().alert(
+      "CSV取込完了！\nApps Scriptの実行ログで件数を確認できます。"
+    );
+  } catch (err) {
+    // 時間主導トリガー等（UIコンテキストなし）ではエラーになるため無視
+    console.log("UIが利用できない実行コンテキストのため、完了アラートをスキップしました。");
+  }
 }
