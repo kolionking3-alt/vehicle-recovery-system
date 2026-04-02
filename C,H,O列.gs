@@ -104,8 +104,9 @@ function onEdit(e) {
       const vehCol = SETTINGS.MONTHLY_COL_VEHICLE_NO; // ★C=3 / H=8 を設定で切替
       const vVals = sh.getRange(r0, vehCol, nr, 1).getValues();
 
-      // ドライバー名（任意）：I列(9) を使う運用なら拾う。不要なら空でOK
-      const driverVals = sh.getRange(r0, 9, nr, 1).getValues(); // I列
+      // ★ K列（回収日）とJ列（住所）も取得してB・C列に転記
+      const kVals = sh.getRange(r0, 11, nr, 1).getValues(); // K列：回収日
+      const jVals = sh.getRange(r0, 10, nr, 1).getValues(); // J列：住所
 
       for (let i = 0; i < nr; i++) {
         const row = r0 + i;
@@ -120,9 +121,10 @@ function onEdit(e) {
         // 車番っぽくなければスキップ（TYO/MNT/CYD/KWS + 数字）
         if (!isVehicleCode_(vehicleNo)) continue;
 
-        const driverName = driverVals[i][0] || "";
+        const dateVal    = kVals[i][0]; // K列：回収日 → 領収書B列へ
+        const addressVal = jVals[i][0]; // J列：住所   → 領収書C列へ
 
-        appendReceiptIfNeededMonthly_(e.source, sheetName, vehicleNo, driverName, expenseVal, row);
+        appendReceiptIfNeededMonthly_(e.source, sheetName, vehicleNo, expenseVal, row, dateVal, addressVal);
 
         // 目印（薄緑＋メモ）
         sh.getRange(row, COL_O)
@@ -145,7 +147,17 @@ function onEdit(e) {
  * - 追記: SETTINGS.RECEIPT_START_ROW 以降
  * - 重複キー: F列 = `${sheetName}#${row}`（元行キー）
  *******************************************************/
-function appendReceiptIfNeededMonthly_(ss, targetSheetName, vehicleNo, driverName, expenseVal, sourceRow) {
+/**
+ * 月次O列 → 領収書シートへ追記（重複防止）
+ * @param {Spreadsheet} ss
+ * @param {string} targetSheetName  月次シート名（例: "2026年4月"）
+ * @param {string} vehicleNo        号車（H列）
+ * @param {*}      expenseVal       立替金（O列）
+ * @param {number} sourceRow        月次の行番号
+ * @param {*}      dateVal          回収日（K列） → 領収書B列（完了日）
+ * @param {string} addressVal       住所（J列）   → 領収書C列（内容）
+ */
+function appendReceiptIfNeededMonthly_(ss, targetSheetName, vehicleNo, expenseVal, sourceRow, dateVal, addressVal) {
   if (_isBlank_(expenseVal)) return;
 
   const receiptName = `${targetSheetName}領収書`;
@@ -155,7 +167,7 @@ function appendReceiptIfNeededMonthly_(ss, targetSheetName, vehicleNo, driverNam
     sh = ss.insertSheet(receiptName);
     const headerRow = SETTINGS.RECEIPT_HEADER_ROW || 4;
     sh.getRange(headerRow, 1, 1, 6).setValues(
-      SETTINGS.RECEIPT_HEADER || [["車両番号", "送信者/ドライバー", "", "", "金額", "元行キー"]]
+      SETTINGS.RECEIPT_HEADER || [["車両番号", "完了日", "内容", "用途", "立替金", "転記先"]]
     );
   }
 
@@ -171,16 +183,16 @@ function appendReceiptIfNeededMonthly_(ss, targetSheetName, vehicleNo, driverNam
     if (keys.includes(key)) return;
   }
 
-  // ★ 修正：末尾追記（startRow より上には書かない）
+  // 末尾追記（startRow より上には書かない）
   const writeRow = Math.max(sh.getLastRow() + 1, startRow);
 
   sh.getRange(writeRow, 1, 1, 6).setValues([[
     vehicleNo,
-    driverName || "",
-    "",
-    "",
-    expenseVal,
-    key
+    dateVal    || "",  // B: 完了日（月次K列：回収日）
+    addressVal || "",  // C: 内容（月次J列：住所）
+    "",                // D: 用途（前回通り空欄）
+    expenseVal,        // E: 立替金
+    key                // F: 転記先
   ]]);
 }
 
