@@ -171,7 +171,7 @@ function savePdfToStaffFolder_(ss, coverSheet, detailSheet, monthName, staffName
 
     const url =
       `https://docs.google.com/spreadsheets/d/${ssId}/export?` +
-      `exportFormat=pdf&format=pdf&size=A4&portrait=true` +
+      `exportFormat=pdf&format=pdf&size=A4&portrait=false` +
       `&fitw=true&sheetnames=false&printtitle=false` +
       `&pagenumbers=false&gridlines=false&fzr=false` +
       `&gid=${coverGid}&gid=${detailGid}`;
@@ -312,7 +312,7 @@ function buildCoverSheet_(sheet, monthName, count, taxableAmount, taxAmount, tot
     .setNumberFormat("¥ #,##0")
     .setFontSize(22).setFontWeight("bold")
     .setHorizontalAlignment("center").setVerticalAlignment("middle")
-    .setBorder(true, true, true, true, false, false,
+    .setBorder(true, true, true, false, false, false,
       "#1B2F5E", SpreadsheetApp.BorderStyle.SOLID);
   sheet.getRange("I11")
     .setBorder(false, false, false, false, false, false)
@@ -349,6 +349,19 @@ function buildCoverSheet_(sheet, monthName, count, taxableAmount, taxAmount, tot
   sheet.getRange("B18:H18").merge()
     .setValue(`【振込先】${s.BANK_INFO}`)
     .setFontSize(10);
+
+  // ② A4横向き・中央配置
+  const pageSetup = sheet.getPageSetup();
+  pageSetup.setOrientation(SpreadsheetApp.PrintOrientation.LANDSCAPE);
+  pageSetup.setPaperSize(SpreadsheetApp.PaperSize.A4);
+  pageSetup.setFitToPage(true);
+  pageSetup.setHorizontalCentered(true);
+  pageSetup.setVerticalCentered(true);
+  pageSetup.setTopMarginInPoints(36);
+  pageSetup.setBottomMarginInPoints(36);
+  pageSetup.setLeftMarginInPoints(36);
+  pageSetup.setRightMarginInPoints(36);
+  sheet.setPageSetup(pageSetup);
 }
 
 /*------------------------------------------------------
@@ -389,11 +402,11 @@ function buildDetailSheet_(sheet, monthName, rows, taxableAmount, taxAmount, tot
   const headers = ["年月日", "号車", "回収場所（住所）", "用途", "課税対象", "消費税 10%", "合　計"];
   sheet.getRange(headerRow, 2, 1, 7).setValues([headers]);
   sheet.getRange(headerRow, 2, 1, 7)
-    .setBackground("#1B2F5E").setFontColor("#FFFFFF")
+    .setBackground(null).setFontColor("#000000")
     .setFontWeight("bold").setFontSize(10)
     .setHorizontalAlignment("center").setVerticalAlignment("middle")
     .setBorder(true, true, true, true, true, true,
-      "#FFFFFF", SpreadsheetApp.BorderStyle.SOLID);
+      "#000000", SpreadsheetApp.BorderStyle.SOLID);
 
   const dataStartRow = headerRow + 1;
   const outputData   = rows.map(row => {
@@ -421,7 +434,7 @@ function buildDetailSheet_(sheet, monthName, rows, taxableAmount, taxAmount, tot
 
   for (let i = 0; i < outputData.length; i++) {
     const d  = outputData[i];
-    const bg = i % 2 === 0 ? "#FFFFFF" : "#F2F5FB";
+    const bg = "#FFFFFF";
 
     sheet.setRowHeight(writeRow, 18);
     sheet.getRange(writeRow, 2, 1, 7).setValues([d]).setBackground(bg).setFontSize(10);
@@ -442,15 +455,15 @@ function buildDetailSheet_(sheet, monthName, rows, taxableAmount, taxAmount, tot
       sheet.getRange(writeRow, 2, 1, 3).merge()
         .setValue("小計（このページ）")
         .setFontWeight("bold").setHorizontalAlignment("right")
-        .setBackground("#EAF0FF").setFontSize(10);
-      sheet.getRange(writeRow, 5).setBackground("#EAF0FF");
+        .setBackground(null).setFontColor("#000000").setFontSize(10);
+      sheet.getRange(writeRow, 5).setBackground(null);
       sheet.getRange(writeRow, 6, 1, 3)
         .setValues([[pageTaxable, pageTax, pageTotal]])
         .setNumberFormat("#,##0").setHorizontalAlignment("right")
-        .setFontWeight("bold").setBackground("#EAF0FF").setFontSize(10);
+        .setFontWeight("bold").setBackground(null).setFontColor("#000000").setFontSize(10);
       sheet.getRange(writeRow, 2, 1, 7)
         .setBorder(true, true, true, true, null, null,
-          "#1B2F5E", SpreadsheetApp.BorderStyle.SOLID);
+          "#000000", SpreadsheetApp.BorderStyle.SOLID);
       writeRow++;
       pageTaxable = 0; pageTax = 0; pageTotal = 0;
       sheet.setRowHeight(writeRow, 10);
@@ -460,22 +473,22 @@ function buildDetailSheet_(sheet, monthName, rows, taxableAmount, taxAmount, tot
 
   sheet.getRange(headerRow, 2, writeRow - headerRow, 7)
     .setBorder(true, true, true, true, true, true,
-      "#AAAAAA", SpreadsheetApp.BorderStyle.SOLID);
+      "#000000", SpreadsheetApp.BorderStyle.SOLID);
 
   // 小計行
   sheet.setRowHeight(writeRow, 20);
   sheet.getRange(writeRow, 2, 1, 3).merge()
     .setValue("小計")
     .setFontWeight("bold").setHorizontalAlignment("right")
-    .setBackground("#D9E1F2").setFontSize(10);
-  sheet.getRange(writeRow, 5).setBackground("#D9E1F2");
+    .setBackground(null).setFontColor("#000000").setFontSize(10);
+  sheet.getRange(writeRow, 5).setBackground(null);
   sheet.getRange(writeRow, 6, 1, 3)
     .setValues([[taxableAmount, taxAmount, totalAmount]])
     .setNumberFormat("#,##0").setHorizontalAlignment("right")
-    .setFontWeight("bold").setBackground("#D9E1F2").setFontSize(10);
+    .setFontWeight("bold").setBackground(null).setFontColor("#000000").setFontSize(10);
   sheet.getRange(writeRow, 2, 1, 7)
     .setBorder(true, true, true, true, null, null,
-      "#1B2F5E", SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
+      "#000000", SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
   writeRow++;
 
   // 合計（税込）行
@@ -484,17 +497,17 @@ function buildDetailSheet_(sheet, monthName, rows, taxableAmount, taxAmount, tot
     .setValue("合　計（税込）")
     .setFontWeight("bold").setFontSize(11)
     .setHorizontalAlignment("right")
-    .setBackground("#1B2F5E").setFontColor("#FFFFFF");
-  sheet.getRange(writeRow, 7).setBackground("#1B2F5E").setFontColor("#FFFFFF");
+    .setBackground(null).setFontColor("#000000");
+  sheet.getRange(writeRow, 7).setBackground(null).setFontColor("#000000");
   sheet.getRange(writeRow, 8)
     .setValue(totalAmount)
     .setNumberFormat("#,##0")
     .setHorizontalAlignment("right")
     .setFontWeight("bold").setFontSize(13)
-    .setBackground("#1B2F5E").setFontColor("#FFFFFF");
+    .setBackground(null).setFontColor("#000000");
   sheet.getRange(writeRow, 2, 1, 7)
     .setBorder(true, true, true, true, null, null,
-      "#1B2F5E", SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
+      "#000000", SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
 }
 
 /*------------------------------------------------------
