@@ -94,8 +94,8 @@ function createInvoice() {
   const taxableAmount = targetRows.reduce((sum, r) =>
     sum + (Number(r[INV_SRC_COL_.AMOUNT - 1]) || 0), 0
   );
-  const taxAmount   = Math.floor(taxableAmount * INVOICE_SETTINGS_.TAX_RATE);
-  const totalAmount = taxableAmount + taxAmount;
+  const taxAmount   = 0;
+  const totalAmount = taxableAmount;
 
   const coverName  = `${monthName}請求書_表紙`;
   const detailName = `${monthName}請求書_明細`;
@@ -416,8 +416,8 @@ function buildDetailSheet_(sheet, monthName, rows, taxableAmount, taxAmount, tot
     const dateVal  = row[INV_SRC_COL_.DATE - 1];
     const dateStr  = toRekiDate_(dateVal);
     const taxable  = Number(row[INV_SRC_COL_.AMOUNT - 1]) || 0;
-    const tax      = Math.floor(taxable * s.TAX_RATE);
-    const rowTotal = taxable + tax;
+    const tax      = 0;
+    const rowTotal = taxable;
     return [
       dateStr,
       String(row[INV_SRC_COL_.VEHICLE - 1] || ""),
