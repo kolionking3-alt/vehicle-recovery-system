@@ -289,7 +289,7 @@ function _buildCoverSheet2_(sh, items, year, month, totalFare, totalTax, totalAl
   sh.setName("表紙");
   sh.setHiddenGridlines(true);
 
-  [15, 90, 90, 90, 90, 90, 90, 90, 90, 15].forEach((w, i) =>
+  [40, 90, 90, 90, 90, 90, 90, 90, 90, 40].forEach((w, i) =>
     sh.setColumnWidth(i + 1, w)
   );
 
@@ -398,6 +398,10 @@ function _buildCoverSheet2_(sh, items, year, month, totalFare, totalTax, totalAl
   sh.getRange("B18:I18").merge()
     .setValue(`【振込先】${INV2.BANK_INFO}`)
     .setFontSize(10).setFontColor("#333333");
+
+  // 左右余白を印刷範囲に含める（中央寄せを安定化）
+  sh.getRange("A1").setValue(" ").setFontColor("#FFFFFF");
+  sh.getRange("J1").setValue(" ").setFontColor("#FFFFFF");
 }
 
 
@@ -411,7 +415,7 @@ function _buildDetailSheet2_(sh, pageData, pageIdx, totalPages, year, month, sta
 
   sh.setHiddenGridlines(true);
 
-  [15, 100, 100, 350, 100, 100, 100, 15].forEach((w, i) =>
+  [40, 100, 100, 350, 100, 100, 100, 40].forEach((w, i) =>
     sh.setColumnWidth(i + 1, w)
   );
   sh.setRowHeight(1, 8);
@@ -499,6 +503,10 @@ function _buildDetailSheet2_(sh, pageData, pageIdx, totalPages, year, month, sta
   sh.getRange(3, 2, sumRow - 2, 6)
     .setBorder(true, true, true, true, null, null,
                navy, SpreadsheetApp.BorderStyle.SOLID_THICK);
+
+  // 左右余白を印刷範囲に含める（中央寄せを安定化）
+  sh.getRange("A1").setValue(" ").setFontColor("#FFFFFF");
+  sh.getRange("H1").setValue(" ").setFontColor("#FFFFFF");
 }
 
 
