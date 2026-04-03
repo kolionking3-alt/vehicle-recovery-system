@@ -594,7 +594,7 @@ function buildDetailSheet_(sheet, monthName, rows, taxableAmount, taxAmount, tot
 
   sheet.getRange(headerRow, 2, writeRow - headerRow, 7)
     .setBorder(true, true, true, true, true, true,
-      "#AAAAAA", SpreadsheetApp.BorderStyle.SOLID);
+      "#000000", SpreadsheetApp.BorderStyle.SOLID);
 
   // 全体小計行
   sheet.setRowHeight(writeRow, 20);
