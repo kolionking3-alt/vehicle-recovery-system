@@ -72,50 +72,68 @@ function generateInvoiceFromMonthly() {
   const staffName = _selectStaff2_();
   if (!staffName) return;
 
-  // ── ②対象年月を入力（前回値を保持・復元）──
-  const props   = PropertiesService.getUserProperties();
-  const lastYM  = props.getProperty("INV2_LAST_YM") || "";
-  const prompt2 = lastYM
-    ? `対象年月を入力してください（例: 2026/3）\n前回入力：${lastYM}`
-    : "対象年月を入力してください（例: 2026/3）";
+  // ── ②開始日・終了日を入力（前回値を保持・復元）──
+  const props     = PropertiesService.getUserProperties();
+  const lastStart = props.getProperty("INV2_START_DATE") || "";
+  const lastEnd   = props.getProperty("INV2_END_DATE")   || "";
 
-  const res = ui.prompt("📋 請求書作成", prompt2, ui.ButtonSet.OK_CANCEL);
-  if (res.getSelectedButton() !== ui.Button.OK) return;
+  const resStart = ui.prompt(
+    "📋 請求書作成 (1/2) - 開始日",
+    `開始日を入力してください（例: 2026/3/21）\n前回：${lastStart || "なし"}`,
+    ui.ButtonSet.OK_CANCEL
+  );
+  if (resStart.getSelectedButton() !== ui.Button.OK) return;
 
-  const inputYM = res.getResponseText().trim() || lastYM;
-  const match   = inputYM.match(/^(\d{4})[\/\-](\d{1,2})$/);
-  if (!match) {
-    ui.alert("⚠️ 形式が正しくありません。\n例: 2026/3");
+  const inputStart = resStart.getResponseText().trim() || lastStart;
+  const startDate  = _parseDate2_(inputStart);
+  if (!startDate) {
+    ui.alert("⚠️ 開始日の形式が正しくありません。\n例: 2026/3/21");
     return;
   }
 
-  const year  = parseInt(match[1], 10);
-  const month = parseInt(match[2], 10);
-  // 入力値を保存（次回起動時に復元）
-  props.setProperty("INV2_LAST_YM", `${year}/${month}`);
-  const sheetName = `${year}年${month}月`;
+  const resEnd = ui.prompt(
+    "📋 請求書作成 (2/2) - 終了日",
+    `終了日を入力してください（例: 2026/4/20）\n前回：${lastEnd || "なし"}`,
+    ui.ButtonSet.OK_CANCEL
+  );
+  if (resEnd.getSelectedButton() !== ui.Button.OK) return;
 
-  const mSh = ss.getSheetByName(sheetName);
-  if (!mSh) {
-    ui.alert(`⚠️ シート「${sheetName}」が見つかりません。`);
+  const inputEnd = resEnd.getResponseText().trim() || lastEnd;
+  const endDate  = _parseDate2_(inputEnd);
+  if (!endDate) {
+    ui.alert("⚠️ 終了日の形式が正しくありません。\n例: 2026/4/20");
     return;
   }
 
-  // ── データ取得 ──
-  const items = _getItemsFromMonthly_(mSh);
+  if (startDate > endDate) {
+    ui.alert("⚠️ 開始日が終了日より後になっています。");
+    return;
+  }
+
+  // 時刻リセット（日付比較のズレを防止）
+  startDate.setHours(0, 0, 0, 0);
+  endDate.setHours(23, 59, 59, 999);
+
+  // 入力値を保存（次回復元）
+  props.setProperty("INV2_START_DATE", inputStart);
+  props.setProperty("INV2_END_DATE",   inputEnd);
+
+  // ── データ取得（開始〜終了月のシートを横断）──
+  const items = _getItemsInRange_(ss, startDate, endDate);
   if (items.length === 0) {
-    ui.alert(`「${sheetName}」に請求対象データがありませんでした。\n※キャンセル行は除外されます。`);
+    ui.alert("対象期間のデータがありませんでした。\n期間・シート名・K列の日付を確認してください。");
     return;
   }
 
-  const totalFare = items.reduce((s, r) => s + r.fare, 0);
-  const totalTax  = items.reduce((s, r) => s + r.tax,  0);
-  const totalAll  = totalFare + totalTax;
+  const totalFare   = items.reduce((s, r) => s + r.fare, 0);
+  const totalTax    = items.reduce((s, r) => s + r.tax,  0);
+  const totalAll    = totalFare + totalTax;
+  const periodLabel = _formatPeriodLabel_(startDate, endDate);
 
   // ── 確認ダイアログ ──
   const confirm = ui.alert(
     "📊 請求書作成の確認",
-    `【${_toWareki_(year, month)}分】\n\n` +
+    `【${periodLabel}】\n\n` +
     `担当者　　：${staffName}\n` +
     `対象件数　：${items.length} 件\n` +
     `課税対象　：¥${totalFare.toLocaleString()}\n` +
@@ -128,12 +146,12 @@ function generateInvoiceFromMonthly() {
   if (confirm !== ui.Button.OK) return;
 
   // ── 請求書スプレッドシートを新規作成 ──
-  const title     = `請求書_${year}年${month}月分`;
+  const title     = `請求書_${periodLabel}`;
   const invoiceSS = SpreadsheetApp.create(title);
 
   // 表紙シートを構築
   const coverSh = invoiceSS.getActiveSheet();
-  _buildCoverSheet2_(coverSh, items, year, month, totalFare, totalTax, totalAll, staffName);
+  _buildCoverSheet2_(coverSh, items, startDate, endDate, totalFare, totalTax, totalAll, staffName);
 
   // 角印を挿入
   _insertStamp_(coverSh);
@@ -143,7 +161,7 @@ function generateInvoiceFromMonthly() {
   pages.forEach((pageData, i) => {
     _buildDetailSheet2_(
       invoiceSS.insertSheet(`明細${i + 1}`),
-      pageData, i, pages.length, year, month, staffName
+      pageData, i, pages.length, startDate, endDate, staffName
     );
   });
 
@@ -211,9 +229,38 @@ function _insertStamp_(sh) {
 
 
 /*******************************************************
- * 月次シートからデータを取得・整形
+ * 開始〜終了月のシートを横断してデータを収集
  *******************************************************/
-function _getItemsFromMonthly_(sh) {
+function _getItemsInRange_(ss, startDate, endDate) {
+  const allItems = [];
+  let y = startDate.getFullYear();
+  let m = startDate.getMonth() + 1;
+  const endY = endDate.getFullYear();
+  const endM = endDate.getMonth() + 1;
+
+  while (y < endY || (y === endY && m <= endM)) {
+    const sheetName = `${y}年${m}月`;
+    const sh = ss.getSheetByName(sheetName);
+    if (sh) {
+      const items = _getItemsFromMonthly_(sh, startDate, endDate);
+      allItems.push(...items);
+      Logger.log(`[請求書] ${sheetName}: ${items.length}件`);
+    } else {
+      Logger.log(`[請求書] シート「${sheetName}」なし（スキップ）`);
+    }
+    m++;
+    if (m > 12) { m = 1; y++; }
+  }
+
+  Logger.log(`[請求書] 合計件数=${allItems.length}`);
+  return allItems;
+}
+
+
+/*******************************************************
+ * 月次シートからデータを取得・日付範囲でフィルタ
+ *******************************************************/
+function _getItemsFromMonthly_(sh, startDate, endDate) {
   const lastRow = sh.getLastRow();
   Logger.log(`[請求書] シート="${sh.getName()}" 最終行=${lastRow} DATA_START_ROW=${INV2.DATA_START_ROW}`);
 
@@ -241,6 +288,15 @@ function _getItemsFromMonthly_(sh) {
     if (status.replace(/\s/g, "").includes("キャンセル")) continue;
     if (!vehicle && !address) continue;
 
+    // K列の日付が空または無効な行はスキップ
+    if (!dateVal) continue;
+    const rowDate = new Date(dateVal);
+    if (isNaN(rowDate.getTime())) continue;
+
+    // 時刻を正午に揃えて startDate/endDate と比較
+    rowDate.setHours(12, 0, 0, 0);
+    if (rowDate < startDate || rowDate > endDate) continue;
+
     const fare = _getFare_(address);
     const tax  = Math.round(fare * 0.1);
 
@@ -254,7 +310,7 @@ function _getItemsFromMonthly_(sh) {
     });
   }
 
-  Logger.log(`[請求書] 請求対象件数=${items.length}`);
+  Logger.log(`[請求書] "${sh.getName()}" 対象件数=${items.length}`);
   return items;
 }
 
@@ -293,9 +349,9 @@ function _cleanAddress_(address) {
 /*******************************************************
  * 表紙シートを構築
  *******************************************************/
-function _buildCoverSheet2_(sh, items, year, month, totalFare, totalTax, totalAll, staffName) {
-  const navy   = `#${INV2.COLOR_NAVY}`;
-  const wareki = _toWareki_(year, month);
+function _buildCoverSheet2_(sh, items, startDate, endDate, totalFare, totalTax, totalAll, staffName) {
+  const navy        = `#${INV2.COLOR_NAVY}`;
+  const periodLabel = _formatPeriodLabel_(startDate, endDate);
 
   sh.setName("表紙");
   sh.setHiddenGridlines(true);
@@ -401,7 +457,7 @@ function _buildCoverSheet2_(sh, items, year, month, totalFare, totalTax, totalAl
 
   // 備考（行15〜17）
   sh.getRange("B15:I15").merge()
-    .setValue(`＜ご請求内容＞　${wareki}分　自転車回収業務`).setFontSize(10);
+    .setValue(`＜ご請求内容＞　${periodLabel}　自転車回収業務`).setFontSize(10);
   sh.getRange("B16:I16").merge()
     .setValue("詳細は別紙明細をご確認ください。")
     .setFontSize(9).setFontColor("#555555");
@@ -420,10 +476,10 @@ function _buildCoverSheet2_(sh, items, year, month, totalFare, totalTax, totalAl
 /*******************************************************
  * 明細シートを構築
  *******************************************************/
-function _buildDetailSheet2_(sh, pageData, pageIdx, totalPages, year, month, staffName) {
-  const navy   = `#${INV2.COLOR_NAVY}`;
-  const wareki = _toWareki_(year, month);
-  const FIXED  = INV2.ROWS_PER_PAGE;
+function _buildDetailSheet2_(sh, pageData, pageIdx, totalPages, startDate, endDate, staffName) {
+  const navy        = `#${INV2.COLOR_NAVY}`;
+  const periodLabel = _formatPeriodLabel_(startDate, endDate);
+  const FIXED       = INV2.ROWS_PER_PAGE;
 
   sh.setHiddenGridlines(true);
 
@@ -436,7 +492,7 @@ function _buildDetailSheet2_(sh, pageData, pageIdx, totalPages, year, month, sta
 
   // タイトル（左）／作成者（右）
   sh.getRange("B2:D2").merge()
-    .setValue(`請求書　明細　（${pageIdx + 1}/${totalPages}ページ）　${wareki}分`)
+    .setValue(`請求書　明細　（${pageIdx + 1}/${totalPages}ページ）　${periodLabel}`)
     .setFontSize(12).setFontWeight("bold")
     .setFontColor("#000000").setBackground(null)
     .setHorizontalAlignment("left").setVerticalAlignment("middle");
@@ -573,6 +629,27 @@ function _getOrCreateFolder2_(parent, name) {
 /*******************************************************
  * ユーティリティ
  *******************************************************/
+
+/**
+ * "YYYY/M/D" または "YYYY-M-D" 形式の文字列を Date に変換
+ * 不正な場合は null を返す
+ */
+function _parseDate2_(str) {
+  if (!str) return null;
+  const m = String(str).trim().match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
+  if (!m) return null;
+  const d = new Date(parseInt(m[1], 10), parseInt(m[2], 10) - 1, parseInt(m[3], 10));
+  return isNaN(d.getTime()) ? null : d;
+}
+
+/**
+ * 開始日・終了日を "YYYY年M月D日～M月D日" 形式でフォーマット
+ */
+function _formatPeriodLabel_(startDate, endDate) {
+  const fmt = d => Utilities.formatDate(d, "Asia/Tokyo", "yyyy年M月d日");
+  return `${fmt(startDate)}～${fmt(endDate)}`;
+}
+
 function _toStr_(val) {
   if (val === null || val === undefined) return "";
   return String(val).trim();
