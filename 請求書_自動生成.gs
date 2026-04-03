@@ -287,30 +287,29 @@ function _buildCoverSheet2_(sh, items, year, month, totalFare, totalTax, totalAl
   sh.setName("表紙");
   sh.setHiddenGridlines(true);
 
-  [20, 90, 90, 90, 90, 90, 90, 90, 90, 20].forEach((w, i) =>
+  [15, 90, 90, 90, 90, 90, 90, 90, 90, 15].forEach((w, i) =>
     sh.setColumnWidth(i + 1, w)
   );
 
-  // 行高（行9を作成者用に追加、以降1行ずつ下へ）
-  sh.setRowHeight(1,  8);
-  sh.setRowHeight(2,  50);
-  sh.setRowHeight(3,  10);
+  // 行高（立替金請求書と同バランス）
+  sh.setRowHeight(1,  18);
+  sh.setRowHeight(2,  52);
+  sh.setRowHeight(3,  22);
   sh.setRowHeight(4,  20);
   sh.setRowHeight(5,  20);
-  sh.setRowHeight(6,  20);
-  sh.setRowHeight(7,  20);
+  sh.setRowHeight(6,  18);
+  sh.setRowHeight(7,  18);
   sh.setRowHeight(8,  30);
-  sh.setRowHeight(9,  18);  // ★作成者行
-  sh.setRowHeight(10, 8);   // 区切り線
-  sh.setRowHeight(11, 65);  // 請求金額
+  sh.setRowHeight(9,  18);
+  sh.setRowHeight(10, 8);
+  sh.setRowHeight(11, 52);
   sh.setRowHeight(12, 10);
-  sh.setRowHeight(13, 22);  // 内訳
-  sh.setRowHeight(14, 10);
-  sh.setRowHeight(15, 22);  // 請求内容
-  sh.setRowHeight(16, 22);  // 詳細案内
-  sh.setRowHeight(17, 22);  // 件数
-  sh.setRowHeight(18, 10);
-  sh.setRowHeight(19, 22);  // 振込先
+  sh.setRowHeight(13, 14);
+  sh.setRowHeight(14, 26);
+  sh.setRowHeight(15, 20);
+  sh.setRowHeight(16, 20);
+  sh.setRowHeight(17, 14);
+  sh.setRowHeight(18, 22);
 
   // タイトルバー
   sh.getRange("B2:I2").merge()
@@ -360,19 +359,19 @@ function _buildCoverSheet2_(sh, items, year, month, totalFare, totalTax, totalAl
                navy, SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
 
   // 請求金額ボックス（行11）
-  sh.getRange("B11:D11").merge()
+  sh.getRange("B11:C11").merge()
     .setValue("今回御請求金額")
     .setFontSize(11).setFontWeight("bold")
     .setHorizontalAlignment("center").setVerticalAlignment("middle")
     .setBorder(true, true, true, true, false, false,
                navy, SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
 
-  sh.getRange("E11:H11").merge()
+  sh.getRange("D11:I11").merge()
     .setValue(`¥ ${totalAll.toLocaleString()}`)
     .setFontSize(22).setFontWeight("bold").setFontColor(navy)
     .setBackground(`#${INV2.COLOR_LIGHT}`)
     .setHorizontalAlignment("center").setVerticalAlignment("middle")
-    .setBorder(true, false, true, true, false, false,
+    .setBorder(true, true, true, true, false, false,
                navy, SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
 
   // 内訳（行13）
@@ -383,20 +382,20 @@ function _buildCoverSheet2_(sh, items, year, month, totalFare, totalTax, totalAl
     )
     .setFontSize(9).setFontColor("#555555").setHorizontalAlignment("center");
 
-  // 備考（行15〜17）
+  // 備考（行14〜16）
+  sh.getRange("B14:I14").merge()
+    .setValue(`＜ご請求内容＞　${wareki}分　自転車回収業務`).setFontSize(11);
   sh.getRange("B15:I15").merge()
-    .setValue(`＜ご請求内容＞　${wareki}分　自転車回収業務`).setFontSize(10);
-  sh.getRange("B16:I16").merge()
     .setValue("詳細は別紙明細をご確認ください。")
-    .setFontSize(9).setFontColor("#555555");
-  sh.getRange("B17:I17").merge()
+    .setFontSize(10).setFontColor("#555555");
+  sh.getRange("B16:I16").merge()
     .setValue(`件数：${items.length} 件`)
-    .setFontSize(9).setFontColor("#555555");
+    .setFontSize(10).setFontColor("#555555");
 
-  // 振込先（行19）
-  sh.getRange("B19:I19").merge()
+  // 振込先（行18）
+  sh.getRange("B18:I18").merge()
     .setValue(`【振込先】${INV2.BANK_INFO}`)
-    .setFontSize(9).setFontColor("#333333");
+    .setFontSize(10).setFontColor("#333333");
 }
 
 
@@ -499,8 +498,8 @@ function _buildDetailSheet2_(sh, pageData, pageIdx, totalPages, year, month, sta
                  "#999999", SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
   });
 
-  // 外枠
-  sh.getRange(2, 2, sumRow - 1, 6)
+  // 外枠（ヘッダー行〜小計行。タイトル行は囲まない）
+  sh.getRange(3, 2, sumRow - 2, 6)
     .setBorder(true, true, true, true, null, null,
                navy, SpreadsheetApp.BorderStyle.SOLID_THICK);
 }
