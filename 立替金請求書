@@ -72,12 +72,11 @@ function createInvoice() {
     .getValues();
 
   const targetRows = allData.filter(row => {
-    if (String(row[INV_SRC_COL_.DRIVEUP - 1] ?? "").trim() !== "済") return false;
-    if (!row[INV_SRC_COL_.DATE - 1]) return false;
+    const driveup = String(row[INV_SRC_COL_.DRIVEUP - 1] ?? "").trim();
+    if (!driveup.includes("済")) return false;
 
-    const targetDate = new Date(row[INV_SRC_COL_.DATE - 1]);
-    if (isNaN(targetDate)) return false;
-    targetDate.setHours(0, 0, 0, 0);
+    const targetDate = parseReceiptDate_(row[INV_SRC_COL_.DATE - 1], srcName);
+    if (!targetDate) return false;
 
     return targetDate >= startDate && targetDate <= endDate;
   });
@@ -145,7 +144,7 @@ function getInvoicePeriod_(sheet) {
   const b2 = sheet.getRange("B2").getValue();
   const b3 = sheet.getRange("B3").getValue();
 
-  const fromSheet = normalizePeriod_(b2, b3);
+  const fromSheet = normalizePeriod_(b2, b3, sheet.getName());
   if (fromSheet) return fromSheet;
 
   const res = ui.prompt(
@@ -162,7 +161,7 @@ function getInvoicePeriod_(sheet) {
     return null;
   }
 
-  const fromPrompt = normalizePeriod_(m[1], m[2]);
+  const fromPrompt = normalizePeriod_(m[1], m[2], sheet.getName());
   if (!fromPrompt) {
     ui.alert("期間指定の日付が正しくありません。例: 2026/04/01〜2026/04/30");
     return null;
@@ -172,12 +171,52 @@ function getInvoicePeriod_(sheet) {
 }
 
 /*------------------------------------------------------
+ * 領収書の完了日（B列）をDate化
+ *----------------------------------------------------*/
+function parseReceiptDate_(dateVal, sheetName) {
+  if (dateVal instanceof Date && !isNaN(dateVal)) {
+    const d = new Date(dateVal);
+    d.setHours(0, 0, 0, 0);
+    return d;
+  }
+
+  const raw = String(dateVal || "").trim();
+  if (!raw) return null;
+
+  // 例: 2/21, 2/21 17:32, 2-21 などを許可（年はシート名から補完）
+  const m = raw.match(/^(\d{1,2})[\/\-](\d{1,2})(?:\s+\d{1,2}:\d{2}(?::\d{2})?)?$/);
+  if (m) {
+    const year = extractYearFromSheetName_(sheetName) || new Date().getFullYear();
+    const mm = Number(m[1]);
+    const dd = Number(m[2]);
+    const d = new Date(year, mm - 1, dd);
+    if (!isNaN(d)) {
+      d.setHours(0, 0, 0, 0);
+      return d;
+    }
+  }
+
+  const fallback = new Date(raw);
+  if (isNaN(fallback)) return null;
+  fallback.setHours(0, 0, 0, 0);
+  return fallback;
+}
+
+/*------------------------------------------------------
+ * シート名から年を抽出（例: 2026年4月領収書）
+ *----------------------------------------------------*/
+function extractYearFromSheetName_(sheetName) {
+  const m = String(sheetName || "").match(/(\d{4})年/);
+  return m ? Number(m[1]) : null;
+}
+
+/*------------------------------------------------------
  * 期間の日付正規化
  *----------------------------------------------------*/
-function normalizePeriod_(startRaw, endRaw) {
-  const startDate = new Date(startRaw);
-  const endDate   = new Date(endRaw);
-  if (isNaN(startDate) || isNaN(endDate)) return null;
+function normalizePeriod_(startRaw, endRaw, sheetName) {
+  const startDate = parseReceiptDate_(startRaw, sheetName);
+  const endDate   = parseReceiptDate_(endRaw, sheetName);
+  if (!startDate || !endDate) return null;
 
   startDate.setHours(0, 0, 0, 0);
   endDate.setHours(23, 59, 59, 999);
