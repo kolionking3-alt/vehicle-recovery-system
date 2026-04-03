@@ -60,15 +60,11 @@ function createInvoice() {
     return;
   }
 
-  const startDate = new Date(srcSheet.getRange("B2").getValue());
-  const endDate   = new Date(srcSheet.getRange("B3").getValue());
-  if (isNaN(startDate) || isNaN(endDate)) {
-    SpreadsheetApp.getUi().alert("期間指定（B2/B3）が正しくありません。日付を入力してください。");
-    return;
-  }
+  const period = getInvoicePeriod_(srcSheet);
+  if (!period) return;
 
-  startDate.setHours(0, 0, 0, 0);
-  endDate.setHours(23, 59, 59, 999);
+  const startDate = period.startDate;
+  const endDate   = period.endDate;
 
   const fetchCols = Math.max(...Object.values(INV_SRC_COL_));
   const allData   = srcSheet
@@ -139,6 +135,55 @@ function createInvoice() {
     `合計金額：¥${totalAmount.toLocaleString()}` +
     pdfMsg
   );
+}
+
+/*------------------------------------------------------
+ * 請求期間の取得（優先: B2/B3 → ダイアログ入力）
+ *----------------------------------------------------*/
+function getInvoicePeriod_(sheet) {
+  const ui = SpreadsheetApp.getUi();
+  const b2 = sheet.getRange("B2").getValue();
+  const b3 = sheet.getRange("B3").getValue();
+
+  const fromSheet = normalizePeriod_(b2, b3);
+  if (fromSheet) return fromSheet;
+
+  const res = ui.prompt(
+    "請求期間を入力してください",
+    "開始日〜終了日（例: 2026/04/01〜2026/04/30）",
+    ui.ButtonSet.OK_CANCEL
+  );
+  if (res.getSelectedButton() !== ui.Button.OK) return null;
+
+  const input = String(res.getResponseText() || "").trim();
+  const m = input.match(/^(\d{4}[\/\-]\d{1,2}[\/\-]\d{1,2})\s*[〜~\-]\s*(\d{4}[\/\-]\d{1,2}[\/\-]\d{1,2})$/);
+  if (!m) {
+    ui.alert("期間指定の形式が正しくありません。例: 2026/04/01〜2026/04/30");
+    return null;
+  }
+
+  const fromPrompt = normalizePeriod_(m[1], m[2]);
+  if (!fromPrompt) {
+    ui.alert("期間指定の日付が正しくありません。例: 2026/04/01〜2026/04/30");
+    return null;
+  }
+
+  return fromPrompt;
+}
+
+/*------------------------------------------------------
+ * 期間の日付正規化
+ *----------------------------------------------------*/
+function normalizePeriod_(startRaw, endRaw) {
+  const startDate = new Date(startRaw);
+  const endDate   = new Date(endRaw);
+  if (isNaN(startDate) || isNaN(endDate)) return null;
+
+  startDate.setHours(0, 0, 0, 0);
+  endDate.setHours(23, 59, 59, 999);
+  if (startDate > endDate) return null;
+
+  return { startDate, endDate };
 }
 
 /*------------------------------------------------------
