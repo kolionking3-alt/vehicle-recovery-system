@@ -315,7 +315,7 @@ function _buildCoverSheet2_(sh, items, year, month, totalFare, totalTax, totalAl
   sh.getRange("B2:I2").merge()
     .setValue("請　求　書")
     .setFontFamily("Arial").setFontSize(20).setFontWeight("bold")
-    .setFontColor("#FFFFFF").setBackground(navy)
+        .setFontColor("#FFFFFF").setBackground(navy)
     .setHorizontalAlignment("center").setVerticalAlignment("middle");
 
   // 発行日
@@ -403,7 +403,7 @@ function _buildCoverSheet2_(sh, items, year, month, totalFare, totalTax, totalAl
  * 明細シートを構築
  *******************************************************/
 function _buildDetailSheet2_(sh, pageData, pageIdx, totalPages, year, month, staffName) {
-  const navy   = `#${INV2.COLOR_NAVY}`;
+  const navy   = "#000000";
   const wareki = _toWareki_(year, month);
   const FIXED  = INV2.ROWS_PER_PAGE;
 
@@ -420,22 +420,22 @@ function _buildDetailSheet2_(sh, pageData, pageIdx, totalPages, year, month, sta
   sh.getRange("B2:D2").merge()
     .setValue(`請求書　明細　（${pageIdx + 1}/${totalPages}ページ）　${wareki}分`)
     .setFontSize(12).setFontWeight("bold")
-    .setFontColor("#FFFFFF").setBackground(navy)
+        .setFontColor("#000000").setBackground("#FFFFFF")
     .setHorizontalAlignment("left").setVerticalAlignment("middle");
   sh.getRange("E2:G2").merge()
     .setValue(`作成者：${staffName}`)
     .setFontSize(10).setFontWeight("bold")
-    .setFontColor("#FFFFFF").setBackground(navy)
+        .setFontColor("#000000").setBackground("#FFFFFF")
     .setHorizontalAlignment("right").setVerticalAlignment("middle");
 
   // ヘッダー行
   sh.getRange(3, 2, 1, 6)
     .setValues([["年月日", "車両番号", "回収場所（住所）", "課税対象", "消費税10%", "合　計"]])
     .setFontSize(9).setFontWeight("bold")
-    .setFontColor("#FFFFFF").setBackground(navy)
+        .setFontColor("#000000").setBackground("#FFFFFF")
     .setHorizontalAlignment("center").setVerticalAlignment("middle")
     .setBorder(true, true, true, true, true, false,
-               "#999999", SpreadsheetApp.BorderStyle.SOLID);
+               "#000000", SpreadsheetApp.BorderStyle.SOLID);
 
   // データ行
   const dateVals = [], vehicleVals = [], addressVals = [];
@@ -458,7 +458,8 @@ function _buildDetailSheet2_(sh, pageData, pageIdx, totalPages, year, month, sta
 
   const styleCol = (range, align, numFmt) => {
     range.setFontSize(9).setHorizontalAlignment(align).setVerticalAlignment("middle")
-         .setBorder(true, true, true, true, false, true, "#CCCCCC", brd);
+         .setFontColor("#000000").setBackground("#FFFFFF")
+         .setBorder(true, true, true, true, false, true, "#000000", brd);
     if (numFmt) range.setNumberFormat(numFmt);
   };
 
@@ -469,12 +470,6 @@ function _buildDetailSheet2_(sh, pageData, pageIdx, totalPages, year, month, sta
   styleCol(sh.getRange(dataStart, 6, FIXED, 1).setValues(taxVals),     "right",  "#,##0");
   styleCol(sh.getRange(dataStart, 7, FIXED, 1).setValues(totalVals),   "right",  "#,##0");
 
-  // 交互背景色
-  for (let i = 0; i < FIXED; i++) {
-    const bg = i % 2 === 0 ? `#${INV2.COLOR_ALT}` : "#FFFFFF";
-    sh.getRange(dataStart + i, 2, 1, 6).setBackground(bg);
-  }
-
   // 小計行
   const sumRow = dataEnd + 1;
   sh.setRowHeight(sumRow, 22);
@@ -482,20 +477,20 @@ function _buildDetailSheet2_(sh, pageData, pageIdx, totalPages, year, month, sta
   sh.getRange(sumRow, 2, 1, 3).merge()
     .setValue("小計（このページ）")
     .setFontSize(10).setFontWeight("bold")
-    .setFontColor("#FFFFFF").setBackground(navy)
+        .setFontColor("#000000").setBackground("#FFFFFF")
     .setHorizontalAlignment("center").setVerticalAlignment("middle")
     .setBorder(true, true, true, true, false, false,
-               "#999999", SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
+               "#000000", SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
 
   [[5, "E"], [6, "F"], [7, "G"]].forEach(([col, letter]) => {
     sh.getRange(sumRow, col)
       .setFormula(`=SUM(${letter}${dataStart}:${letter}${dataEnd})`)
       .setFontSize(10).setFontWeight("bold")
-      .setFontColor("#FFFFFF").setBackground(navy)
+          .setFontColor("#000000").setBackground("#FFFFFF")
       .setHorizontalAlignment("right").setVerticalAlignment("middle")
       .setNumberFormat("#,##0")
       .setBorder(true, true, true, true, false, false,
-                 "#999999", SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
+                 "#000000", SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
   });
 
   // 外枠（ヘッダー行〜小計行。タイトル行は囲まない）
@@ -520,7 +515,8 @@ function _savePdf2_(ss, title, staffName) {
       `https://docs.google.com/spreadsheets/d/${ss.getId()}/export?` +
       "exportFormat=pdf&format=pdf&size=A4&portrait=false" +
       "&fitw=true&sheetnames=false&printtitle=false" +
-      "&pagenumbers=false&gridlines=false&fzr=false";
+      "&pagenumbers=false&gridlines=false&fzr=false" +
+      "&top_margin=0.50&bottom_margin=0.50&left_margin=0.50&right_margin=0.50";
 
     const res = UrlFetchApp.fetch(url, {
       headers: { Authorization: `Bearer ${ScriptApp.getOAuthToken()}` },
