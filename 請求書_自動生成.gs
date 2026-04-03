@@ -72,22 +72,27 @@ function generateInvoiceFromMonthly() {
   const staffName = _selectStaff2_();
   if (!staffName) return;
 
-  // ── ②対象年月を入力 ──
-  const res = ui.prompt(
-    "📋 請求書作成",
-    "対象年月を入力してください（例: 2026/3）",
-    ui.ButtonSet.OK_CANCEL
-  );
+  // ── ②対象年月を入力（前回値を保持・復元）──
+  const props   = PropertiesService.getUserProperties();
+  const lastYM  = props.getProperty("INV2_LAST_YM") || "";
+  const prompt2 = lastYM
+    ? `対象年月を入力してください（例: 2026/3）\n前回入力：${lastYM}`
+    : "対象年月を入力してください（例: 2026/3）";
+
+  const res = ui.prompt("📋 請求書作成", prompt2, ui.ButtonSet.OK_CANCEL);
   if (res.getSelectedButton() !== ui.Button.OK) return;
 
-  const match = res.getResponseText().trim().match(/^(\d{4})[\/\-](\d{1,2})$/);
+  const inputYM = res.getResponseText().trim() || lastYM;
+  const match   = inputYM.match(/^(\d{4})[\/\-](\d{1,2})$/);
   if (!match) {
     ui.alert("⚠️ 形式が正しくありません。\n例: 2026/3");
     return;
   }
 
-  const year      = parseInt(match[1], 10);
-  const month     = parseInt(match[2], 10);
+  const year  = parseInt(match[1], 10);
+  const month = parseInt(match[2], 10);
+  // 入力値を保存（次回起動時に復元）
+  props.setProperty("INV2_LAST_YM", `${year}/${month}`);
   const sheetName = `${year}年${month}月`;
 
   const mSh = ss.getSheetByName(sheetName);
@@ -210,7 +215,12 @@ function _insertStamp_(sh) {
  *******************************************************/
 function _getItemsFromMonthly_(sh) {
   const lastRow = sh.getLastRow();
-  if (lastRow < INV2.DATA_START_ROW) return [];
+  Logger.log(`[請求書] シート="${sh.getName()}" 最終行=${lastRow} DATA_START_ROW=${INV2.DATA_START_ROW}`);
+
+  if (lastRow < INV2.DATA_START_ROW) {
+    Logger.log("[請求書] データ行なし（最終行がDATA_START_ROW未満）");
+    return [];
+  }
 
   const numRows = lastRow - INV2.DATA_START_ROW + 1;
   const lastCol = Math.max(
@@ -218,6 +228,7 @@ function _getItemsFromMonthly_(sh) {
     INV2.COL_VEHICLE, INV2.COL_DATE
   );
   const data = sh.getRange(INV2.DATA_START_ROW, 1, numRows, lastCol).getValues();
+  Logger.log(`[請求書] 取得行数=${data.length} 取得列数=${lastCol}`);
 
   const items = [];
   for (const row of data) {
@@ -226,7 +237,8 @@ function _getItemsFromMonthly_(sh) {
     const vehicle = _toStr_(row[INV2.COL_VEHICLE  - 1]);
     const dateVal =          row[INV2.COL_DATE    - 1];
 
-    if (status.includes("キャンセル")) continue;
+    // キャンセル判定（全角・半角スペース除去済みで比較）
+    if (status.replace(/\s/g, "").includes("キャンセル")) continue;
     if (!vehicle && !address) continue;
 
     const fare = _getFare_(address);
@@ -242,6 +254,7 @@ function _getItemsFromMonthly_(sh) {
     });
   }
 
+  Logger.log(`[請求書] 請求対象件数=${items.length}`);
   return items;
 }
 
@@ -400,19 +413,7 @@ function _buildCoverSheet2_(sh, items, year, month, totalFare, totalTax, totalAl
   sh.getRange("B19:I19").merge()
     .setValue(`【振込先】${INV2.BANK_INFO}`)
     .setFontSize(9).setFontColor("#333333");
-
-  // ② A4横向き・中央配置
-  const pageSetup = sh.getPageSetup();
-  pageSetup.setOrientation(SpreadsheetApp.PrintOrientation.LANDSCAPE);
-  pageSetup.setPaperSize(SpreadsheetApp.PaperSize.A4);
-  pageSetup.setFitToPage(true);
-  pageSetup.setHorizontalCentered(true);
-  pageSetup.setVerticalCentered(true);
-  pageSetup.setTopMarginInPoints(36);
-  pageSetup.setBottomMarginInPoints(36);
-  pageSetup.setLeftMarginInPoints(36);
-  pageSetup.setRightMarginInPoints(36);
-  sh.setPageSetup(pageSetup);
+  // ページ設定はPDF出力URLパラメータ（portrait=false）で制御
 }
 
 

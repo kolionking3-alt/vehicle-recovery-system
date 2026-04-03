@@ -65,12 +65,19 @@ function createInvoice() {
     .getRange(INVOICE_SETTINGS_.DATA_START, 1, lastRow - INVOICE_SETTINGS_.DATA_START + 1, fetchCols)
     .getValues();
 
-  const targetRows = allData.filter(row =>
-    String(row[INV_SRC_COL_.DRIVEUP - 1] ?? "").trim() === "済"
-  );
+  const targetRows = allData.filter(row => {
+    // 全角・半角スペース除去＋「済」を含むかで判定（表記揺れ対応）
+    const val = String(row[INV_SRC_COL_.DRIVEUP - 1] ?? "").replace(/[\s　]/g, "");
+    return val === "済" || val === "済み";
+  });
+  Logger.log(`[立替金請求書] 全行数=${allData.length} 済フラグ行数=${targetRows.length}`);
 
   if (targetRows.length === 0) {
-    SpreadsheetApp.getUi().alert("G列に「済」が入っている行が見つかりません。");
+    Logger.log("[立替金請求書] G列に「済」の行なし");
+    SpreadsheetApp.getUi().alert(
+      "G列に「済」が入っている行が見つかりません。\n" +
+      "G列の値（スペースや全角文字）を確認してください。"
+    );
     return;
   }
 
@@ -338,19 +345,7 @@ function buildCoverSheet_(sheet, monthName, count, taxableAmount, taxAmount, tot
   sheet.getRange("B18:H18").merge()
     .setValue(`【振込先】${s.BANK_INFO}`)
     .setFontSize(10);
-
-  // ② A4横向き・中央配置
-  const pageSetup = sheet.getPageSetup();
-  pageSetup.setOrientation(SpreadsheetApp.PrintOrientation.LANDSCAPE);
-  pageSetup.setPaperSize(SpreadsheetApp.PaperSize.A4);
-  pageSetup.setFitToPage(true);
-  pageSetup.setHorizontalCentered(true);
-  pageSetup.setVerticalCentered(true);
-  pageSetup.setTopMarginInPoints(36);
-  pageSetup.setBottomMarginInPoints(36);
-  pageSetup.setLeftMarginInPoints(36);
-  pageSetup.setRightMarginInPoints(36);
-  sheet.setPageSetup(pageSetup);
+  // ページ設定はPDF出力URLパラメータ（portrait=false）で制御
 }
 
 /*------------------------------------------------------
