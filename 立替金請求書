@@ -154,14 +154,9 @@ function selectStaff_() {
  *----------------------------------------------------*/
 function savePdfToStaffFolder_(ss, coverSheet, detailSheet, monthName, staffName) {
   try {
-    let parentFolder;
-    if (INVOICE_SETTINGS_.PDF_ROOT_FOLDER_ID) {
-      parentFolder = DriveApp.getFolderById(INVOICE_SETTINGS_.PDF_ROOT_FOLDER_ID);
-    } else {
-      parentFolder = DriveApp.getRootFolder();
-    }
-
-    const pdfRoot    = getOrCreateFolder_(parentFolder, "請求書PDF");
+    // マイドライブ直下の「請求書PDF」フォルダを取得（なければ作成）
+    const rootIter = DriveApp.getFoldersByName("請求書PDF");
+    const pdfRoot  = rootIter.hasNext() ? rootIter.next() : DriveApp.createFolder("請求書PDF");
     const staffFolder = getOrCreateFolder_(pdfRoot, staffName);
 
     const ssId      = ss.getId();
@@ -307,22 +302,16 @@ function buildCoverSheet_(sheet, monthName, count, taxableAmount, taxAmount, tot
     .setHorizontalAlignment("center").setVerticalAlignment("middle")
     .setBorder(true, true, true, true, false, false,
       "#1B2F5E", SpreadsheetApp.BorderStyle.SOLID);
-  sheet.getRange("D11:H11").merge()
+  sheet.getRange("D11:I11").merge()
     .setValue(totalAmount)
     .setNumberFormat("¥ #,##0")
     .setFontSize(22).setFontWeight("bold")
     .setHorizontalAlignment("center").setVerticalAlignment("middle")
-    .setBorder(true, true, true, false, false, false,
+    .setBorder(true, true, true, true, false, false,
       "#1B2F5E", SpreadsheetApp.BorderStyle.SOLID);
-  sheet.getRange("I11")
-    .setBorder(false, false, false, false, false, false)
-    .setBackground(null);
 
-  // 行12：内訳
-  sheet.setRowHeight(12, 22);
-  sheet.getRange("B12:H12").merge()
-    .setValue(`（内訳）　課税対象 ¥${taxableAmount.toLocaleString()}　消費税${Math.round(s.TAX_RATE * 100)}% ¥${taxAmount.toLocaleString()}`)
-    .setHorizontalAlignment("center").setFontSize(10);
+  // 行12：内訳行削除（スペーサーとして残す）
+  sheet.setRowHeight(12, 5);
 
   // 行13：余白
   sheet.setRowHeight(13, 14);
