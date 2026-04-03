@@ -3,6 +3,40 @@
  *******************************************************/
 
 // ===================================================
+// カスタムメニュー（スプレッドシート起動時に自動追加）
+// ===================================================
+
+/**
+ * スプレッドシートを開いたときに「請求書メニュー」を生成する
+ * ボタン割り当て関数名：generateInvoice / generateAdvanceInvoiceFromReceipt
+ */
+function onOpen() {
+  SpreadsheetApp.getUi()
+    .createMenu("請求書メニュー")
+    .addItem("請求書作成（月次）",  "generateInvoice")
+    .addItem("立替請求書作成",      "generateAdvanceInvoiceFromReceipt")
+    .addToUi();
+}
+
+/**
+ * ボタン・メニュー共通エントリ：月次請求書作成
+ * （実装本体は generateInvoiceFromMonthly）
+ */
+function generateInvoice() {
+  Logger.log("請求書処理開始（generateInvoice → generateInvoiceFromMonthly）");
+  generateInvoiceFromMonthly();
+}
+
+/**
+ * ボタン・メニュー共通エントリ：立替金請求書作成
+ * （実装本体は createInvoice in 立替金請求書）
+ */
+function generateAdvanceInvoiceFromReceipt() {
+  Logger.log("立替請求書処理開始（generateAdvanceInvoiceFromReceipt → createInvoice）");
+  createInvoice();
+}
+
+// ===================================================
 // ★ ここだけ書き換えてください ★
 // ===================================================
 const INV2 = {
