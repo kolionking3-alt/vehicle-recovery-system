@@ -155,7 +155,7 @@ function getInvoicePeriod_(sheet) {
   if (res.getSelectedButton() !== ui.Button.OK) return null;
 
   const input = String(res.getResponseText() || "").trim();
-  const m = input.match(/^(\d{4}[\/\-]\d{1,2}[\/\-]\d{1,2})\s*[〜~\-]\s*(\d{4}[\/\-]\d{1,2}[\/\-]\d{1,2})$/);
+  const m = input.match(/^(\d{4}[\/\-]\d{1,2}[\/\-]\d{1,2})\s*[〜～~\-]\s*(\d{4}[\/\-]\d{1,2}[\/\-]\d{1,2})$/);
   if (!m) {
     ui.alert("期間指定の形式が正しくありません。例: 2026/04/01〜2026/04/30");
     return null;
