@@ -180,23 +180,64 @@ function parseReceiptDate_(dateVal, sheetName) {
     return d;
   }
 
+  // シリアル値（Google Sheets日付）を許可
+  if (typeof dateVal === "number" && isFinite(dateVal) && dateVal > 0) {
+    const serialDate = new Date(Math.round((dateVal - 25569) * 86400 * 1000));
+    if (!isNaN(serialDate)) {
+      serialDate.setHours(0, 0, 0, 0);
+      return serialDate;
+    }
+  }
+
   const raw = String(dateVal || "").trim();
   if (!raw) return null;
 
-  // 例: 2/21, 2/21 17:32, 2-21 などを許可（年はシート名から補完）
-  const m = raw.match(/^(\d{1,2})[\/\-](\d{1,2})(?:\s+\d{1,2}:\d{2}(?::\d{2})?)?$/);
+  // 曜日表記・時刻などを除去しつつ日付部分だけを抽出
+  const normalized = raw
+    .replace(/\([^)]*\)/g, "")
+    .replace(/（[^）]*）/g, "")
+    .trim();
+
+  // 1) YYYY/M/D 形式
+  let m = normalized.match(/(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})/);
   if (m) {
-    const year = extractYearFromSheetName_(sheetName) || new Date().getFullYear();
-    const mm = Number(m[1]);
-    const dd = Number(m[2]);
-    const d = new Date(year, mm - 1, dd);
-    if (!isNaN(d)) {
+    const y = Number(m[1]);
+    const mm = Number(m[2]);
+    const dd = Number(m[3]);
+    const d = new Date(y, mm - 1, dd);
+    if (!isNaN(d) && d.getFullYear() === y && d.getMonth() === mm - 1 && d.getDate() === dd) {
       d.setHours(0, 0, 0, 0);
       return d;
     }
   }
 
-  const fallback = new Date(raw);
+  // 2) M/D 形式（年はシート名から補完）
+  m = normalized.match(/(\d{1,2})[\/\-](\d{1,2})/);
+  if (m) {
+    const year = extractYearFromSheetName_(sheetName) || new Date().getFullYear();
+    const mm = Number(m[1]);
+    const dd = Number(m[2]);
+    const d = new Date(year, mm - 1, dd);
+    if (!isNaN(d) && d.getMonth() === mm - 1 && d.getDate() === dd) {
+      d.setHours(0, 0, 0, 0);
+      return d;
+    }
+  }
+
+  // 3) M月D日 形式（年はシート名から補完）
+  m = normalized.match(/(\d{1,2})月\s*(\d{1,2})日/);
+  if (m) {
+    const year = extractYearFromSheetName_(sheetName) || new Date().getFullYear();
+    const mm = Number(m[1]);
+    const dd = Number(m[2]);
+    const d = new Date(year, mm - 1, dd);
+    if (!isNaN(d) && d.getMonth() === mm - 1 && d.getDate() === dd) {
+      d.setHours(0, 0, 0, 0);
+      return d;
+    }
+  }
+
+  const fallback = new Date(normalized);
   if (isNaN(fallback)) return null;
   fallback.setHours(0, 0, 0, 0);
   return fallback;
