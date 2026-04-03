@@ -72,34 +72,33 @@ function generateInvoiceFromMonthly() {
   const staffName = _selectStaff2_();
   if (!staffName) return;
 
-  // ── ②対象年月を入力 ──
+  // ── ②対象期間を入力 ──
   const res = ui.prompt(
     "📋 請求書作成",
-    "対象年月を入力してください（例: 2026/3）",
+    "対象期間を入力してください（例: 2026/3/20〜2026/4/2）",
     ui.ButtonSet.OK_CANCEL
   );
   if (res.getSelectedButton() !== ui.Button.OK) return;
 
-  const match = res.getResponseText().trim().match(/^(\d{4})[\/\-](\d{1,2})$/);
-  if (!match) {
-    ui.alert("⚠️ 形式が正しくありません。\n例: 2026/3");
+  const period = _parsePeriodInput2_(res.getResponseText().trim());
+  if (!period) {
+    ui.alert("⚠️ 形式が正しくありません。\n例: 2026/3/20〜2026/4/2");
     return;
   }
 
-  const year      = parseInt(match[1], 10);
-  const month     = parseInt(match[2], 10);
-  const sheetName = `${year}年${month}月`;
+  const { startDate, endDate } = period;
+  const periodLabel = `${_formatYmd2_(startDate)}〜${_formatYmd2_(endDate)}`;
+  const monthSheets = _enumerateMonthSheets2_(ss, startDate, endDate);
 
-  const mSh = ss.getSheetByName(sheetName);
-  if (!mSh) {
-    ui.alert(`⚠️ シート「${sheetName}」が見つかりません。`);
+  if (monthSheets.length === 0) {
+    ui.alert("⚠️ 対象期間に対応する月次シートが見つかりません。");
     return;
   }
 
   // ── データ取得 ──
-  const items = _getItemsFromMonthly_(mSh);
+  const items = monthSheets.flatMap(sh => _getItemsFromMonthly_(sh, startDate, endDate));
   if (items.length === 0) {
-    ui.alert(`「${sheetName}」に請求対象データがありませんでした。\n※キャンセル行は除外されます。`);
+    ui.alert("対象期間の請求対象データがありませんでした。");
     return;
   }
 
@@ -110,7 +109,7 @@ function generateInvoiceFromMonthly() {
   // ── 確認ダイアログ ──
   const confirm = ui.alert(
     "📊 請求書作成の確認",
-    `【${_toWareki_(year, month)}分】\n\n` +
+    `【${periodLabel}】\n\n` +
     `担当者　　：${staffName}\n` +
     `対象件数　：${items.length} 件\n` +
     `課税対象　：¥${totalFare.toLocaleString()}\n` +
@@ -123,12 +122,12 @@ function generateInvoiceFromMonthly() {
   if (confirm !== ui.Button.OK) return;
 
   // ── 請求書スプレッドシートを新規作成 ──
-  const title     = `請求書_${year}年${month}月分`;
+  const title     = `請求書_${Utilities.formatDate(startDate, "Asia/Tokyo", "yyyyMMdd")}_${Utilities.formatDate(endDate, "Asia/Tokyo", "yyyyMMdd")}`;
   const invoiceSS = SpreadsheetApp.create(title);
 
   // 表紙シートを構築
   const coverSh = invoiceSS.getActiveSheet();
-  _buildCoverSheet2_(coverSh, items, year, month, totalFare, totalTax, totalAll, staffName);
+  _buildCoverSheet2_(coverSh, items, endDate.getFullYear(), endDate.getMonth() + 1, totalFare, totalTax, totalAll, staffName);
 
   // 角印を挿入
   _insertStamp_(coverSh);
@@ -138,7 +137,7 @@ function generateInvoiceFromMonthly() {
   pages.forEach((pageData, i) => {
     _buildDetailSheet2_(
       invoiceSS.insertSheet(`明細${i + 1}`),
-      pageData, i, pages.length, year, month, staffName
+      pageData, i, pages.length, endDate.getFullYear(), endDate.getMonth() + 1, staffName
     );
   });
 
@@ -208,7 +207,7 @@ function _insertStamp_(sh) {
 /*******************************************************
  * 月次シートからデータを取得・整形
  *******************************************************/
-function _getItemsFromMonthly_(sh) {
+function _getItemsFromMonthly_(sh, startDate, endDate) {
   const lastRow = sh.getLastRow();
   if (lastRow < INV2.DATA_START_ROW) return [];
 
@@ -225,9 +224,12 @@ function _getItemsFromMonthly_(sh) {
     const address = _toStr_(row[INV2.COL_ADDRESS  - 1]);
     const vehicle = _toStr_(row[INV2.COL_VEHICLE  - 1]);
     const dateVal =          row[INV2.COL_DATE    - 1];
+    const rowDate = _toDateObj2_(dateVal);
 
     if (status.includes("キャンセル")) continue;
     if (!vehicle && !address) continue;
+    if (!rowDate) continue;
+    if (rowDate < startDate || rowDate > endDate) continue;
 
     const fare = _getFare_(address);
     const tax  = Math.round(fare * 0.1);
@@ -555,6 +557,51 @@ function _getOrCreateFolder2_(parent, name) {
 function _toStr_(val) {
   if (val === null || val === undefined) return "";
   return String(val).trim();
+}
+
+function _parsePeriodInput2_(text) {
+  const m = String(text || "").trim()
+    .match(/^(\d{4}[\/\-]\d{1,2}[\/\-]\d{1,2})\s*[〜～~\-]\s*(\d{4}[\/\-]\d{1,2}[\/\-]\d{1,2})$/);
+  if (!m) return null;
+
+  const startDate = _toDateObj2_(m[1]);
+  const endDate   = _toDateObj2_(m[2]);
+  if (!startDate || !endDate || startDate > endDate) return null;
+
+  return { startDate, endDate };
+}
+
+function _toDateObj2_(val) {
+  if (!val && val !== 0) return null;
+  let d = null;
+  if (val instanceof Date) {
+    d = new Date(val);
+  } else if (typeof val === "number" && isFinite(val)) {
+    d = new Date(Math.round((val - 25569) * 86400 * 1000));
+  } else {
+    d = new Date(String(val).trim());
+  }
+  if (!d || isNaN(d)) return null;
+  d.setHours(0, 0, 0, 0);
+  return d;
+}
+
+function _enumerateMonthSheets2_(ss, startDate, endDate) {
+  const out = [];
+  const d = new Date(startDate.getFullYear(), startDate.getMonth(), 1);
+  const end = new Date(endDate.getFullYear(), endDate.getMonth(), 1);
+
+  while (d <= end) {
+    const name = `${d.getFullYear()}年${d.getMonth() + 1}月`;
+    const sh = ss.getSheetByName(name);
+    if (sh) out.push(sh);
+    d.setMonth(d.getMonth() + 1);
+  }
+  return out;
+}
+
+function _formatYmd2_(date) {
+  return Utilities.formatDate(date, "Asia/Tokyo", "yyyy/M/d");
 }
 
 function _chunk2_(arr, size) {
