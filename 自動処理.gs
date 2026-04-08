@@ -29,6 +29,11 @@ const TRANSFER_DONE_COLOR = "#C6EFCE";
 const PORT_MASTER_SHEET_NAME = "返却ポート辞書";
 const PHOTO_FOLDER_ID = "1lgjIybuUeZSehmZIFBe2TrgKybeaFu83";
 
+// メールアドレス → 担当者名 マッピング
+const EMAIL_TO_NAME = {
+  "snjmiki@gmail.com": "酒造"
+};
+
 function _isBlank_(v) { return v === "" || v === null || v === undefined; }
 function _toStr_(v) { return String(v ?? "").trim(); }
 
@@ -378,10 +383,11 @@ function appendReceiptIfNeededMonthly_(ss, targetSheetName, vehicleNo, driverNam
     expenseVal,
     key
   ]]);
+  if (driverName) sh.getRange(writeRow, 8).setValue(driverName);
 }
 
 /** O列→領収書転記 + 色 + メモ */
-function processReceiptRow_(monthlySh, row) {
+function processReceiptRow_(monthlySh, row, driverName) {
   const ss = monthlySh.getParent();
   const sheetName = monthlySh.getName();
   const colVehicle = (SETTINGS.MONTHLY_COL && SETTINGS.MONTHLY_COL.VEHICLE) ? SETTINGS.MONTHLY_COL.VEHICLE : 8;
@@ -401,7 +407,7 @@ function processReceiptRow_(monthlySh, row) {
   const address = _isBlank_(addressRaw) ? "" : String(addressRaw).trim();
   const purpose = inferReceiptPurpose_(address, expenseVal);
 
-  appendReceiptIfNeededMonthly_(ss, sheetName, vehicleNo, "", expenseVal, row, collectionDate, address, purpose);
+  appendReceiptIfNeededMonthly_(ss, sheetName, vehicleNo, driverName || "", expenseVal, row, collectionDate, address, purpose);
 
   monthlySh.getRange(row, colAdvance)
     .setBackground(SETTINGS.RECEIPT_DONE_COLOR || TRANSFER_DONE_COLOR)
@@ -491,6 +497,7 @@ function onEdit(e) {
       (sheetName === SETTINGS.FORM_SHEET_NAME) ||
       (SETTINGS.FORM_SHEET_REGEX && SETTINGS.FORM_SHEET_REGEX.test(sheetName));
     const isMonthly = SETTINGS.MONTHLY_NAME_REGEX.test(sheetName);
+    const isReceipt = /領収書/.test(sheetName) && !isMonthly;
 
     if (isForm && (touchedC || touchedH)) {
       const vals = range.getValues();
@@ -552,6 +559,20 @@ function onEdit(e) {
       for (let i = 0; i < nr; i++) processReceiptRow_(sh, r0 + i);
     }
 
+    // 領収書シート：C列（住所）変更時にD列（用途）を自動入力
+    if (isReceipt && touchedC) {
+      for (let i = 0; i < nr; i++) {
+        const row = r0 + i;
+        const addr = _toStr_(sh.getRange(row, COL_C).getValue());
+        if (!addr) continue;
+        const dCell = sh.getRange(row, 4); // D列：用途
+        if (!_isBlank_(dCell.getValue())) continue; // 既入力はスキップ
+        const amount = sh.getRange(row, 5).getValue(); // E列：金額
+        const purpose = inferReceiptPurpose_(addr, amount);
+        if (purpose) dCell.setValue(purpose);
+      }
+    }
+
   } catch (err) {
     console.error(err);
   }
@@ -581,14 +602,16 @@ function onFormSubmit(e) {
 
     if (_toStr_(values[FC.TRANSFERRED - 1]) !== "") return;
 
-    const ts       = values[FC.TIMESTAMP - 1];
-    const type     = values[FC.TYPE      - 1];
-    const vehicle  = values[FC.VEHICLE   - 1];
-    const addr     = values[FC.ADDRESS   - 1];
-    const dateTime = values[FC.DATE      - 1];
-    const port     = values[FC.PORT      - 1];
-    const advance  = values[FC.ADVANCE   - 1];
-    const photoUrl = values[FC.PHOTO     - 1];
+    const ts          = values[FC.TIMESTAMP - 1];
+    const senderEmail = _toStr_(values[FC.SENDER - 1]);
+    const type        = values[FC.TYPE      - 1];
+    const vehicle     = values[FC.VEHICLE   - 1];
+    const addr        = values[FC.ADDRESS   - 1];
+    const dateTime    = values[FC.DATE      - 1];
+    const port        = values[FC.PORT      - 1];
+    const advance     = values[FC.ADVANCE   - 1];
+    const photoUrl    = values[FC.PHOTO     - 1];
+    const driverName  = EMAIL_TO_NAME[senderEmail] || "";
 
     const { dateVal, timeVal } = splitDateTimeFromG_(dateTime);
 
@@ -648,7 +671,7 @@ function onFormSubmit(e) {
       const advanceNum = Number(String(advance).replace(/[^\d.]/g, ""));
       cellO.setValue(isNaN(advanceNum) || advanceNum === 0 ? advance : advanceNum);
       cellO.setNumberFormat("¥#,##0");
-      processReceiptRow_(targetSh, writeRow);
+      processReceiptRow_(targetSh, writeRow, driverName);
     }
 
     if (!_isBlank_(photoUrl)) {
