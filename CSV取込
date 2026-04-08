@@ -5,6 +5,7 @@
  * ✅ C列：至急の種類を転記・色分け
  *    - 至急（本日回収希望）→ 濃いめの赤 #FF6666
  *    - 至急（翌営業日回収了承）→ 薄い赤 #FF9999
+ * ✅ D〜G列：CSVのE〜H列をそのまま転記
  * ✅ H列：車両番号（空欄の場合は「番号不明」として転記）
  * ✅ J列：住所（整形後）
  * ✅ K列・L列・N列：転記しない
@@ -156,6 +157,10 @@ function _processCsvFile_(ss, file) {
   for (const row of dataRows) {
     const requestDt = _toStr_(row[2]);  // C列: 依頼日時 → B列へ
     const urgency   = _toStr_(row[3]);  // D列: 緊急度   → C列へ
+    const csvColE   = _toStr_(row[4]);  // E列: → D列へ
+    const csvColF   = _toStr_(row[5]);  // F列: → E列へ
+    const csvColG   = _toStr_(row[6]);  // G列: → F列へ
+    const csvColH   = _toStr_(row[7]);  // H列: → G列へ
     const address   = _toStr_(row[10]); // K列: 回収先住所 → J列へ
 
     const rawVehicle = normVehicle_(row[8] || "");
@@ -198,6 +203,12 @@ function _processCsvFile_(ss, file) {
         .setValue(urgencyInfo.label)
         .setBackground(urgencyInfo.color);
     }
+
+    // D〜G列：CSVのE〜H列をそのまま転記
+    if (csvColE) monthlySh.getRange(writeRow, 4).setValue(csvColE);
+    if (csvColF) monthlySh.getRange(writeRow, 5).setValue(csvColF);
+    if (csvColG) monthlySh.getRange(writeRow, 6).setValue(csvColG);
+    if (csvColH) monthlySh.getRange(writeRow, 7).setValue(csvColH);
 
     // H列：車両番号
     monthlySh.getRange(writeRow, 8).setValue(vehicleNo);
