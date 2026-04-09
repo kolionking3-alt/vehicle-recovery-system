@@ -29,6 +29,14 @@ const TRANSFER_DONE_COLOR = "#C6EFCE";
 const PORT_MASTER_SHEET_NAME = "返却ポート辞書";
 const PHOTO_FOLDER_ID = "1lgjIybuUeZSehmZIFBe2TrgKybeaFu83";
 
+// メールアドレス → 担当者名 マッピング
+const EMAIL_TO_NAME = {
+  "snjmiki@gmail.com": "酒造"
+};
+
+// 月次Q列：請求額（税別）の書き込み先
+const MONTHLY_COL_CHARGE = 17; // Q列
+
 function _isBlank_(v) { return v === "" || v === null || v === undefined; }
 function _toStr_(v) { return String(v ?? "").trim(); }
 
@@ -378,10 +386,11 @@ function appendReceiptIfNeededMonthly_(ss, targetSheetName, vehicleNo, driverNam
     expenseVal,
     key
   ]]);
+  if (driverName) sh.getRange(writeRow, 8).setValue(driverName);
 }
 
 /** O列→領収書転記 + 色 + メモ */
-function processReceiptRow_(monthlySh, row) {
+function processReceiptRow_(monthlySh, row, driverName) {
   const ss = monthlySh.getParent();
   const sheetName = monthlySh.getName();
   const colVehicle = (SETTINGS.MONTHLY_COL && SETTINGS.MONTHLY_COL.VEHICLE) ? SETTINGS.MONTHLY_COL.VEHICLE : 8;
@@ -401,7 +410,7 @@ function processReceiptRow_(monthlySh, row) {
   const address = _isBlank_(addressRaw) ? "" : String(addressRaw).trim();
   const purpose = inferReceiptPurpose_(address, expenseVal);
 
-  appendReceiptIfNeededMonthly_(ss, sheetName, vehicleNo, "", expenseVal, row, collectionDate, address, purpose);
+  appendReceiptIfNeededMonthly_(ss, sheetName, vehicleNo, driverName || "", expenseVal, row, collectionDate, address, purpose);
 
   monthlySh.getRange(row, colAdvance)
     .setBackground(SETTINGS.RECEIPT_DONE_COLOR || TRANSFER_DONE_COLOR)
@@ -461,6 +470,81 @@ function movePhotosToFolder_(photoUrlCell, vehicleNo, dateVal) {
 }
 
 /*******************************************************
+ * 23区判定
+ * 住所文字列に東京23区の区名が含まれるか判定する
+ *******************************************************/
+function isTokyo23_(address) {
+  const WARDS = [
+    "千代田区", "中央区", "港区", "新宿区", "文京区",
+    "台東区", "墨田区", "江東区", "品川区", "目黒区",
+    "大田区", "世田谷区", "渋谷区", "中野区", "杉並区",
+    "豊島区", "北区", "荒川区", "板橋区", "練馬区",
+    "足立区", "葛飾区", "江戸川区"
+  ];
+  const addr = _toStr_(address);
+  return WARDS.some(w => addr.includes(w));
+}
+
+/*******************************************************
+ * 請求額計算（税別）
+ *
+ * 引数：月次シート1行分のデータ配列（A列=index0、0始まり）
+ *   values[7]  = H列：車両番号
+ *   values[9]  = J列：住所
+ *   values[13] = N列：作業種別（フォーム 車両状態 の転記先）
+ *   values[15] = P列：ステータス（完了・キャンセル）
+ *
+ * 【単価マスタ】将来的にシート化を想定し定数で管理
+ * 戻り値：数値（円）。判定不能は 0。
+ *******************************************************/
+function calculateCharge_(values) {
+  // ── 単価マスタ（将来：シート化対応予定） ──
+  const PRICE = {
+    KWS:         4000,
+    LOST:        1850,
+    OUT_23:      1850,
+    YOKOHAMA:    7500,
+    FUJISAWA:    8500,
+    NIIZA:       8500,
+    KAWASAKI:    4000,
+    NISHI_TOKYO: 4000,
+    MUSASHINO:   4000,
+    KAWAGUCHI:   4000,
+    TOKYO_23:    1850,  // 23区内は標準料金
+    DEFAULT:     0
+  };
+
+  const vehicle = normVehicle_(_toStr_(values[7]));      // H列：車両番号（正規化済み）
+  const address = _toStr_(values[9]);                    // J列：住所
+  const type    = _toStr_(values[13]);                   // N列：作業種別（フォーム転記）
+  const status  = _toStr_(values[15]);                   // P列：ステータス
+
+  // 【最優先①】車両番号が KWS で始まる場合
+  if (/^KWS/.test(vehicle)) return PRICE.KWS;
+
+  // 【最優先②】作業種別に「忘れ物」を含む場合
+  if (type.includes("忘れ物")) return PRICE.LOST;
+
+  // 【最優先③】P列が「完了」かつ23区外の場合
+  if (status === "完了" && !isTokyo23_(address)) return PRICE.OUT_23;
+
+  // 【通常判定：住所ベース】表記ゆれ対応（市あり・なし両対応）
+  if (/横浜市?/.test(address))   return PRICE.YOKOHAMA;
+  if (/藤沢市?/.test(address))   return PRICE.FUJISAWA;
+  if (/新座市?/.test(address))   return PRICE.NIIZA;
+  if (/川崎市?/.test(address))   return PRICE.KAWASAKI;
+  if (/西東京市?/.test(address)) return PRICE.NISHI_TOKYO;
+  if (/武蔵野市?/.test(address)) return PRICE.MUSASHINO;
+  if (/川口市?/.test(address))   return PRICE.KAWAGUCHI;
+
+  // 【補完ルール】23区内 → 標準料金
+  if (isTokyo23_(address)) return PRICE.TOKYO_23;
+
+  // 【デフォルト】判定不能
+  return PRICE.DEFAULT;
+}
+
+/*******************************************************
  * onEdit（フォーム/月次）
  *******************************************************/
 function onEdit(e) {
@@ -491,6 +575,7 @@ function onEdit(e) {
       (sheetName === SETTINGS.FORM_SHEET_NAME) ||
       (SETTINGS.FORM_SHEET_REGEX && SETTINGS.FORM_SHEET_REGEX.test(sheetName));
     const isMonthly = SETTINGS.MONTHLY_NAME_REGEX.test(sheetName);
+    const isReceipt = /領収書/.test(sheetName) && !isMonthly;
 
     if (isForm && (touchedC || touchedH)) {
       const vals = range.getValues();
@@ -552,6 +637,20 @@ function onEdit(e) {
       for (let i = 0; i < nr; i++) processReceiptRow_(sh, r0 + i);
     }
 
+    // 領収書シート：C列（住所）変更時にD列（用途）を自動入力
+    if (isReceipt && touchedC) {
+      for (let i = 0; i < nr; i++) {
+        const row = r0 + i;
+        const addr = _toStr_(sh.getRange(row, COL_C).getValue());
+        if (!addr) continue;
+        const dCell = sh.getRange(row, 4); // D列：用途
+        if (!_isBlank_(dCell.getValue())) continue; // 既入力はスキップ
+        const amount = sh.getRange(row, 5).getValue(); // E列：金額
+        const purpose = inferReceiptPurpose_(addr, amount);
+        if (purpose) dCell.setValue(purpose);
+      }
+    }
+
   } catch (err) {
     console.error(err);
   }
@@ -581,14 +680,16 @@ function onFormSubmit(e) {
 
     if (_toStr_(values[FC.TRANSFERRED - 1]) !== "") return;
 
-    const ts       = values[FC.TIMESTAMP - 1];
-    const type     = values[FC.TYPE      - 1];
-    const vehicle  = values[FC.VEHICLE   - 1];
-    const addr     = values[FC.ADDRESS   - 1];
-    const dateTime = values[FC.DATE      - 1];
-    const port     = values[FC.PORT      - 1];
-    const advance  = values[FC.ADVANCE   - 1];
-    const photoUrl = values[FC.PHOTO     - 1];
+    const ts          = values[FC.TIMESTAMP - 1];
+    const senderEmail = _toStr_(values[FC.SENDER - 1]);
+    const type        = values[FC.TYPE      - 1];
+    const vehicle     = values[FC.VEHICLE   - 1];
+    const addr        = values[FC.ADDRESS   - 1];
+    const dateTime    = values[FC.DATE      - 1];
+    const port        = values[FC.PORT      - 1];
+    const advance     = values[FC.ADVANCE   - 1];
+    const photoUrl    = values[FC.PHOTO     - 1];
+    const driverName  = EMAIL_TO_NAME[senderEmail] || "";
 
     const { dateVal, timeVal } = splitDateTimeFromG_(dateTime);
 
@@ -648,12 +749,22 @@ function onFormSubmit(e) {
       const advanceNum = Number(String(advance).replace(/[^\d.]/g, ""));
       cellO.setValue(isNaN(advanceNum) || advanceNum === 0 ? advance : advanceNum);
       cellO.setNumberFormat("¥#,##0");
-      processReceiptRow_(targetSh, writeRow);
+      processReceiptRow_(targetSh, writeRow, driverName);
     }
 
     if (!_isBlank_(photoUrl)) {
       const photoDate = (dateVal instanceof Date) ? dateVal : baseDate;
       movePhotosToFolder_(photoUrl, vehicleFixed, photoDate);
+    }
+
+    // ── 請求額自動計算 → 月次Q列へ書き込み ──
+    // 月次シートのA〜P列（16列）を再取得して calculateCharge_ に渡す
+    const chargeRowVals = targetSh.getRange(writeRow, 1, 1, 16).getValues()[0];
+    const charge = calculateCharge_(chargeRowVals);
+    if (charge > 0) {
+      targetSh.getRange(writeRow, MONTHLY_COL_CHARGE)
+        .setValue(charge)
+        .setNumberFormat("¥#,##0");
     }
 
     formSh.getRange(row, FC.TRANSFERRED).setValue("転記済み");
