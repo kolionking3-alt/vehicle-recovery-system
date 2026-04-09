@@ -489,10 +489,10 @@ function isTokyo23_(address) {
  * 請求額計算（税別）
  *
  * 引数：月次シート1行分のデータ配列（A列=index0、0始まり）
- *   values[2]  = C列：作業種別
  *   values[7]  = H列：車両番号
  *   values[9]  = J列：住所
- *   values[15] = P列：ステータス
+ *   values[13] = N列：作業種別（フォーム 車両状態 の転記先）
+ *   values[15] = P列：ステータス（完了・キャンセル）
  *
  * 【単価マスタ】将来的にシート化を想定し定数で管理
  * 戻り値：数値（円）。判定不能は 0。
@@ -500,23 +500,23 @@ function isTokyo23_(address) {
 function calculateCharge_(values) {
   // ── 単価マスタ（将来：シート化対応予定） ──
   const PRICE = {
-    KWS:        4000,
-    LOST:       1850,
-    OUT_23:     1850,
-    YOKOHAMA:   7500,
-    FUJISAWA:   8500,
-    NIIZA:      8500,
-    KAWASAKI:   4000,
+    KWS:         4000,
+    LOST:        1850,
+    OUT_23:      1850,
+    YOKOHAMA:    7500,
+    FUJISAWA:    8500,
+    NIIZA:       8500,
+    KAWASAKI:    4000,
     NISHI_TOKYO: 4000,
-    MUSASHINO:  4000,
-    KAWAGUCHI:  4000,
-    TOKYO_23:   4000,
-    DEFAULT:    0
+    MUSASHINO:   4000,
+    KAWAGUCHI:   4000,
+    TOKYO_23:    1850,  // 23区内は標準料金
+    DEFAULT:     0
   };
 
-  const type    = _toStr_(values[2]);                    // C列：作業種別
   const vehicle = normVehicle_(_toStr_(values[7]));      // H列：車両番号（正規化済み）
   const address = _toStr_(values[9]);                    // J列：住所
+  const type    = _toStr_(values[13]);                   // N列：作業種別（フォーム転記）
   const status  = _toStr_(values[15]);                   // P列：ステータス
 
   // 【最優先①】車両番号が KWS で始まる場合
@@ -537,7 +537,7 @@ function calculateCharge_(values) {
   if (/武蔵野市?/.test(address)) return PRICE.MUSASHINO;
   if (/川口市?/.test(address))   return PRICE.KAWAGUCHI;
 
-  // 【補完ルール】23区内
+  // 【補完ルール】23区内 → 標準料金
   if (isTokyo23_(address)) return PRICE.TOKYO_23;
 
   // 【デフォルト】判定不能

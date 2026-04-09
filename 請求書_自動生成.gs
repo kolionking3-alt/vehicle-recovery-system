@@ -26,6 +26,7 @@ const INV2 = {
   COL_DATE      : 11,  // K列：回収日時
   COL_VEHICLE   : 8,   // H列：車両番号
   COL_ADDRESS   : 10,  // J列：住所
+  COL_TYPE      : 14,  // N列：作業種別（忘れ物判定用）
   COL_STATUS    : 16,  // P列：回収状況（キャンセル判定）
   DATA_START_ROW: 7,   // データ開始行
 
@@ -49,16 +50,17 @@ const INV2 = {
 // ===================================================
 
 
-// 料金表
+// 料金表（単価マスタ：将来シート化を想定）
 const FARE_TABLE = {
-  STANDARD : 1850,
-  AREA1    : 4000,
-  YOKOHAMA : 7500,
-  AREA2    : 8500,
+  STANDARD : 1850,  // 23区内・標準
+  AREA1    : 4000,  // 川崎・川口・西東京・武蔵野・KWS
+  YOKOHAMA : 7500,  // 横浜市
+  AREA2    : 8500,  // 藤沢市・新座市
 };
 
-const AREA1_PREFIXES = ["川口市", "川崎市"];
-const AREA2_KEYWORDS = ["エリア2"];
+const AREA1_PREFIXES = ["川口市", "川崎市", "西東京市", "武蔵野市"];
+const AREA2_PREFIXES = ["藤沢市", "新座市"];
+const AREA2_KEYWORDS = ["エリア2"]; // 既存互換キーワード
 
 
 /*******************************************************
@@ -215,7 +217,7 @@ function _getItemsFromMonthly_(sh) {
   const numRows = lastRow - INV2.DATA_START_ROW + 1;
   const lastCol = Math.max(
     INV2.COL_STATUS, INV2.COL_ADDRESS,
-    INV2.COL_VEHICLE, INV2.COL_DATE
+    INV2.COL_VEHICLE, INV2.COL_DATE, INV2.COL_TYPE
   );
   const data = sh.getRange(INV2.DATA_START_ROW, 1, numRows, lastCol).getValues();
 
@@ -224,12 +226,13 @@ function _getItemsFromMonthly_(sh) {
     const status  = _toStr_(row[INV2.COL_STATUS  - 1]);
     const address = _toStr_(row[INV2.COL_ADDRESS  - 1]);
     const vehicle = _toStr_(row[INV2.COL_VEHICLE  - 1]);
+    const type    = _toStr_(row[INV2.COL_TYPE     - 1]);
     const dateVal =          row[INV2.COL_DATE    - 1];
 
     if (status.includes("キャンセル")) continue;
     if (!vehicle && !address) continue;
 
-    const fare = _getFare_(address);
+    const fare = _getFare_(address, vehicle, type);
     const tax  = Math.round(fare * 0.1);
 
     items.push({
@@ -247,21 +250,40 @@ function _getItemsFromMonthly_(sh) {
 
 
 /*******************************************************
- * 住所から運賃（税別）を判定
+ * 運賃（税別）を判定
+ * address : J列住所, vehicle : H列車両番号, type : N列作業種別
  *******************************************************/
-function _getFare_(address) {
-  if (!address) return FARE_TABLE.STANDARD;
-  const a = address.trim();
+function _getFare_(address, vehicle, type) {
+  // 【最優先①】KWS車両
+  const v = String(vehicle || "").toUpperCase().replace(/\s+/g, "");
+  if (/^KWS/.test(v)) return FARE_TABLE.AREA1;
 
+  // 【最優先②】忘れ物（住所より優先して標準料金）
+  if (String(type || "").includes("忘れ物")) return FARE_TABLE.STANDARD;
+
+  const a = String(address || "").trim();
+  if (!a) return FARE_TABLE.STANDARD;
+
+  // 横浜市
   if (a.startsWith("横浜市")) return FARE_TABLE.YOKOHAMA;
+
+  // AREA2（藤沢市・新座市）
+  for (const prefix of AREA2_PREFIXES) {
+    if (a.startsWith(prefix)) return FARE_TABLE.AREA2;
+  }
+
+  // AREA1（川口市・川崎市・西東京市・武蔵野市）
   for (const prefix of AREA1_PREFIXES) {
     if (a.startsWith(prefix)) return FARE_TABLE.AREA1;
   }
+
+  // エリアキーワード（既存互換）
   for (const kw of AREA2_KEYWORDS) {
     if (a.includes(kw)) return FARE_TABLE.AREA2;
   }
   if (a.includes("広域エリア") || a.includes("東京広域")) return FARE_TABLE.AREA1;
 
+  // 23区内含む・その他すべて → 標準料金
   return FARE_TABLE.STANDARD;
 }
 
