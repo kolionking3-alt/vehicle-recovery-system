@@ -344,7 +344,7 @@ function findReceiptWriteRow_(sh, startRow) {
 /*******************************************************
  * 領収書：O列 → 領収書シートへ追記（重複防止）
  *******************************************************/
-function appendReceiptIfNeededMonthly_(ss, targetSheetName, vehicleNo, driverName, expenseVal, sourceRow) {
+function appendReceiptIfNeededMonthly_(ss, targetSheetName, vehicleNo, address, driverName, expenseVal, sourceRow) {
   if (_isBlank_(expenseVal)) return;
 
   const receiptName = `${targetSheetName}領収書`;
@@ -353,8 +353,8 @@ function appendReceiptIfNeededMonthly_(ss, targetSheetName, vehicleNo, driverNam
   if (!sh) {
     sh = ss.insertSheet(receiptName);
     const headerRow = SETTINGS.RECEIPT_HEADER_ROW || 4;
-    sh.getRange(headerRow, 1, 1, 6).setValues(
-      SETTINGS.RECEIPT_HEADER || [["車両番号", "送信者/ドライバー", "", "", "金額", "元行キー"]]
+    sh.getRange(headerRow, 1, 1, 8).setValues(
+      [["号車", "完了日", "内容", "用途", "立替金", "転記先", "ドライブアップ", "ドライバー"]]
     );
   }
 
@@ -370,8 +370,15 @@ function appendReceiptIfNeededMonthly_(ss, targetSheetName, vehicleNo, driverNam
   }
 
   const writeRow = findReceiptWriteRow_(sh, startRow);
-  sh.getRange(writeRow, 1, 1, 6).setValues([[
-    vehicleNo, driverName || "", "", "", expenseVal, key
+  sh.getRange(writeRow, 1, 1, 8).setValues([[
+    vehicleNo,
+    "",
+    address || "",
+    "",
+    expenseVal,
+    key,
+    "",
+    driverName || ""
   ]]);
 }
 
@@ -389,7 +396,9 @@ function processReceiptRow_(monthlySh, row) {
   if (_isBlank_(vehicleNoRaw)) return;
 
   const vehicleNo = normVehicle_(vehicleNoRaw);
-  appendReceiptIfNeededMonthly_(ss, sheetName, vehicleNo, "", expenseVal, row);
+  const addressVal = monthlySh.getRange(row, 10).getValue(); // J列
+  const driverName = monthlySh.getRange(row, 9).getValue();  // I列
+  appendReceiptIfNeededMonthly_(ss, sheetName, vehicleNo, addressVal, driverName, expenseVal, row);
 
   monthlySh.getRange(row, colAdvance)
     .setBackground(SETTINGS.RECEIPT_DONE_COLOR || TRANSFER_DONE_COLOR)

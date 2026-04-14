@@ -122,7 +122,8 @@ function onEdit(e) {
 
         const driverName = driverVals[i][0] || "";
 
-        appendReceiptIfNeededMonthly_(e.source, sheetName, vehicleNo, driverName, expenseVal, row);
+        const addressVal = sh.getRange(row, 10).getValue(); // J列
+        appendReceiptIfNeededMonthly_(e.source, sheetName, vehicleNo, addressVal, driverName, expenseVal, row);
 
         // 目印（薄緑＋メモ）
         sh.getRange(row, COL_O)
@@ -141,11 +142,11 @@ function onEdit(e) {
 /*******************************************************
  * 月次→領収書 追記（自動作成 + 重複防止）
  * - receiptName: `${targetSheetName}領収書`
- * - ヘッダ: SETTINGS.RECEIPT_HEADER_ROW に 6列
+ * - ヘッダ: SETTINGS.RECEIPT_HEADER_ROW に 8列
  * - 追記: SETTINGS.RECEIPT_START_ROW 以降
  * - 重複キー: F列 = `${sheetName}#${row}`（元行キー）
  *******************************************************/
-function appendReceiptIfNeededMonthly_(ss, targetSheetName, vehicleNo, driverName, expenseVal, sourceRow) {
+function appendReceiptIfNeededMonthly_(ss, targetSheetName, vehicleNo, address, driverName, expenseVal, sourceRow) {
   if (_isBlank_(expenseVal)) return;
 
   const receiptName = `${targetSheetName}領収書`;
@@ -154,8 +155,8 @@ function appendReceiptIfNeededMonthly_(ss, targetSheetName, vehicleNo, driverNam
   if (!sh) {
     sh = ss.insertSheet(receiptName);
     const headerRow = SETTINGS.RECEIPT_HEADER_ROW || 4;
-    sh.getRange(headerRow, 1, 1, 6).setValues(
-      SETTINGS.RECEIPT_HEADER || [["車両番号", "送信者/ドライバー", "", "", "金額", "元行キー"]]
+    sh.getRange(headerRow, 1, 1, 8).setValues(
+      [["号車", "完了日", "内容", "用途", "立替金", "転記先", "ドライブアップ", "ドライバー"]]
     );
   }
 
@@ -174,13 +175,15 @@ function appendReceiptIfNeededMonthly_(ss, targetSheetName, vehicleNo, driverNam
   // ★ 修正：末尾追記（startRow より上には書かない）
   const writeRow = Math.max(sh.getLastRow() + 1, startRow);
 
-  sh.getRange(writeRow, 1, 1, 6).setValues([[
+  sh.getRange(writeRow, 1, 1, 8).setValues([[
     vehicleNo,
-    driverName || "",
     "",
+    address || "",
     "",
     expenseVal,
-    key
+    key,
+    "",
+    driverName || ""
   ]]);
 }
 
