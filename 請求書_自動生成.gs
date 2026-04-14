@@ -72,34 +72,33 @@ function generateInvoiceFromMonthly() {
   const staffName = _selectStaff2_();
   if (!staffName) return;
 
-  // ── ②対象年月を入力 ──
+  // ── ②対象期間を入力 ──
   const res = ui.prompt(
     "📋 請求書作成",
-    "対象年月を入力してください（例: 2026/3）",
+    "対象期間を入力してください（例: 2026/3/20〜2026/4/2）",
     ui.ButtonSet.OK_CANCEL
   );
   if (res.getSelectedButton() !== ui.Button.OK) return;
 
-  const match = res.getResponseText().trim().match(/^(\d{4})[\/\-](\d{1,2})$/);
-  if (!match) {
-    ui.alert("⚠️ 形式が正しくありません。\n例: 2026/3");
+  const period = _parsePeriodInput2_(res.getResponseText().trim());
+  if (!period) {
+    ui.alert("⚠️ 形式が正しくありません。\n例: 2026/3/20〜2026/4/2");
     return;
   }
 
-  const year      = parseInt(match[1], 10);
-  const month     = parseInt(match[2], 10);
-  const sheetName = `${year}年${month}月`;
+  const { startDate, endDate } = period;
+  const periodLabel = `${_formatYmd2_(startDate)}〜${_formatYmd2_(endDate)}`;
+  const monthSheets = _enumerateMonthSheets2_(ss, startDate, endDate);
 
-  const mSh = ss.getSheetByName(sheetName);
-  if (!mSh) {
-    ui.alert(`⚠️ シート「${sheetName}」が見つかりません。`);
+  if (monthSheets.length === 0) {
+    ui.alert("⚠️ 対象期間に対応する月次シートが見つかりません。");
     return;
   }
 
   // ── データ取得 ──
-  const items = _getItemsFromMonthly_(mSh);
+  const items = monthSheets.flatMap(sh => _getItemsFromMonthly_(sh, startDate, endDate));
   if (items.length === 0) {
-    ui.alert(`「${sheetName}」に請求対象データがありませんでした。\n※キャンセル行は除外されます。`);
+    ui.alert("対象期間の請求対象データがありませんでした。");
     return;
   }
 
@@ -110,7 +109,7 @@ function generateInvoiceFromMonthly() {
   // ── 確認ダイアログ ──
   const confirm = ui.alert(
     "📊 請求書作成の確認",
-    `【${_toWareki_(year, month)}分】\n\n` +
+    `【${periodLabel}】\n\n` +
     `担当者　　：${staffName}\n` +
     `対象件数　：${items.length} 件\n` +
     `課税対象　：¥${totalFare.toLocaleString()}\n` +
@@ -123,12 +122,12 @@ function generateInvoiceFromMonthly() {
   if (confirm !== ui.Button.OK) return;
 
   // ── 請求書スプレッドシートを新規作成 ──
-  const title     = `請求書_${year}年${month}月分`;
+  const title     = `請求書_${Utilities.formatDate(startDate, "Asia/Tokyo", "yyyyMMdd")}_${Utilities.formatDate(endDate, "Asia/Tokyo", "yyyyMMdd")}`;
   const invoiceSS = SpreadsheetApp.create(title);
 
   // 表紙シートを構築
   const coverSh = invoiceSS.getActiveSheet();
-  _buildCoverSheet2_(coverSh, items, year, month, totalFare, totalTax, totalAll, staffName);
+  _buildCoverSheet2_(coverSh, items, endDate.getFullYear(), endDate.getMonth() + 1, totalFare, totalTax, totalAll, staffName);
 
   // 角印を挿入
   _insertStamp_(coverSh);
@@ -138,7 +137,7 @@ function generateInvoiceFromMonthly() {
   pages.forEach((pageData, i) => {
     _buildDetailSheet2_(
       invoiceSS.insertSheet(`明細${i + 1}`),
-      pageData, i, pages.length, year, month, staffName
+      pageData, i, pages.length, endDate.getFullYear(), endDate.getMonth() + 1, staffName
     );
   });
 
@@ -208,7 +207,7 @@ function _insertStamp_(sh) {
 /*******************************************************
  * 月次シートからデータを取得・整形
  *******************************************************/
-function _getItemsFromMonthly_(sh) {
+function _getItemsFromMonthly_(sh, startDate, endDate) {
   const lastRow = sh.getLastRow();
   if (lastRow < INV2.DATA_START_ROW) return [];
 
@@ -225,9 +224,12 @@ function _getItemsFromMonthly_(sh) {
     const address = _toStr_(row[INV2.COL_ADDRESS  - 1]);
     const vehicle = _toStr_(row[INV2.COL_VEHICLE  - 1]);
     const dateVal =          row[INV2.COL_DATE    - 1];
+    const rowDate = _toDateObj2_(dateVal);
 
     if (status.includes("キャンセル")) continue;
     if (!vehicle && !address) continue;
+    if (!rowDate) continue;
+    if (rowDate < startDate || rowDate > endDate) continue;
 
     const fare = _getFare_(address);
     const tax  = Math.round(fare * 0.1);
@@ -287,36 +289,35 @@ function _buildCoverSheet2_(sh, items, year, month, totalFare, totalTax, totalAl
   sh.setName("表紙");
   sh.setHiddenGridlines(true);
 
-  [20, 90, 90, 90, 90, 90, 90, 90, 90, 20].forEach((w, i) =>
+  [40, 90, 90, 90, 90, 90, 90, 90, 90, 40].forEach((w, i) =>
     sh.setColumnWidth(i + 1, w)
   );
 
-  // 行高（行9を作成者用に追加、以降1行ずつ下へ）
-  sh.setRowHeight(1,  8);
-  sh.setRowHeight(2,  50);
-  sh.setRowHeight(3,  10);
+  // 行高（立替金請求書と同バランス）
+  sh.setRowHeight(1,  18);
+  sh.setRowHeight(2,  52);
+  sh.setRowHeight(3,  22);
   sh.setRowHeight(4,  20);
   sh.setRowHeight(5,  20);
-  sh.setRowHeight(6,  20);
-  sh.setRowHeight(7,  20);
+  sh.setRowHeight(6,  18);
+  sh.setRowHeight(7,  18);
   sh.setRowHeight(8,  30);
-  sh.setRowHeight(9,  18);  // ★作成者行
-  sh.setRowHeight(10, 8);   // 区切り線
-  sh.setRowHeight(11, 65);  // 請求金額
+  sh.setRowHeight(9,  18);
+  sh.setRowHeight(10, 8);
+  sh.setRowHeight(11, 52);
   sh.setRowHeight(12, 10);
-  sh.setRowHeight(13, 22);  // 内訳
-  sh.setRowHeight(14, 10);
-  sh.setRowHeight(15, 22);  // 請求内容
-  sh.setRowHeight(16, 22);  // 詳細案内
-  sh.setRowHeight(17, 22);  // 件数
-  sh.setRowHeight(18, 10);
-  sh.setRowHeight(19, 22);  // 振込先
+  sh.setRowHeight(13, 14);
+  sh.setRowHeight(14, 26);
+  sh.setRowHeight(15, 20);
+  sh.setRowHeight(16, 20);
+  sh.setRowHeight(17, 14);
+  sh.setRowHeight(18, 22);
 
   // タイトルバー
   sh.getRange("B2:I2").merge()
     .setValue("請　求　書")
     .setFontFamily("Arial").setFontSize(20).setFontWeight("bold")
-    .setFontColor("#FFFFFF").setBackground(navy)
+        .setFontColor("#FFFFFF").setBackground(navy)
     .setHorizontalAlignment("center").setVerticalAlignment("middle");
 
   // 発行日
@@ -360,19 +361,19 @@ function _buildCoverSheet2_(sh, items, year, month, totalFare, totalTax, totalAl
                navy, SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
 
   // 請求金額ボックス（行11）
-  sh.getRange("B11:D11").merge()
+  sh.getRange("B11:C11").merge()
     .setValue("今回御請求金額")
     .setFontSize(11).setFontWeight("bold")
     .setHorizontalAlignment("center").setVerticalAlignment("middle")
     .setBorder(true, true, true, true, false, false,
                navy, SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
 
-  sh.getRange("E11:H11").merge()
+  sh.getRange("D11:I11").merge()
     .setValue(`¥ ${totalAll.toLocaleString()}`)
     .setFontSize(22).setFontWeight("bold").setFontColor(navy)
     .setBackground(`#${INV2.COLOR_LIGHT}`)
     .setHorizontalAlignment("center").setVerticalAlignment("middle")
-    .setBorder(true, false, true, true, false, false,
+    .setBorder(true, true, true, true, false, false,
                navy, SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
 
   // 内訳（行13）
@@ -383,20 +384,24 @@ function _buildCoverSheet2_(sh, items, year, month, totalFare, totalTax, totalAl
     )
     .setFontSize(9).setFontColor("#555555").setHorizontalAlignment("center");
 
-  // 備考（行15〜17）
+  // 備考（行14〜16）
+  sh.getRange("B14:I14").merge()
+    .setValue(`＜ご請求内容＞　${wareki}分　自転車回収業務`).setFontSize(11);
   sh.getRange("B15:I15").merge()
-    .setValue(`＜ご請求内容＞　${wareki}分　自転車回収業務`).setFontSize(10);
-  sh.getRange("B16:I16").merge()
     .setValue("詳細は別紙明細をご確認ください。")
-    .setFontSize(9).setFontColor("#555555");
-  sh.getRange("B17:I17").merge()
+    .setFontSize(10).setFontColor("#555555");
+  sh.getRange("B16:I16").merge()
     .setValue(`件数：${items.length} 件`)
-    .setFontSize(9).setFontColor("#555555");
+    .setFontSize(10).setFontColor("#555555");
 
-  // 振込先（行19）
-  sh.getRange("B19:I19").merge()
+  // 振込先（行18）
+  sh.getRange("B18:I18").merge()
     .setValue(`【振込先】${INV2.BANK_INFO}`)
-    .setFontSize(9).setFontColor("#333333");
+    .setFontSize(10).setFontColor("#333333");
+
+  // 左右余白を印刷範囲に含める（中央寄せを安定化）
+  sh.getRange("A1").setValue(" ").setFontColor("#FFFFFF");
+  sh.getRange("J1").setValue(" ").setFontColor("#FFFFFF");
 }
 
 
@@ -404,13 +409,13 @@ function _buildCoverSheet2_(sh, items, year, month, totalFare, totalTax, totalAl
  * 明細シートを構築
  *******************************************************/
 function _buildDetailSheet2_(sh, pageData, pageIdx, totalPages, year, month, staffName) {
-  const navy   = `#${INV2.COLOR_NAVY}`;
+  const navy   = "#000000";
   const wareki = _toWareki_(year, month);
   const FIXED  = INV2.ROWS_PER_PAGE;
 
   sh.setHiddenGridlines(true);
 
-  [15, 100, 100, 350, 100, 100, 100, 15].forEach((w, i) =>
+  [40, 100, 100, 350, 100, 100, 100, 40].forEach((w, i) =>
     sh.setColumnWidth(i + 1, w)
   );
   sh.setRowHeight(1, 8);
@@ -421,22 +426,22 @@ function _buildDetailSheet2_(sh, pageData, pageIdx, totalPages, year, month, sta
   sh.getRange("B2:D2").merge()
     .setValue(`請求書　明細　（${pageIdx + 1}/${totalPages}ページ）　${wareki}分`)
     .setFontSize(12).setFontWeight("bold")
-    .setFontColor("#FFFFFF").setBackground(navy)
+        .setFontColor("#000000").setBackground("#FFFFFF")
     .setHorizontalAlignment("left").setVerticalAlignment("middle");
   sh.getRange("E2:G2").merge()
     .setValue(`作成者：${staffName}`)
     .setFontSize(10).setFontWeight("bold")
-    .setFontColor("#FFFFFF").setBackground(navy)
+        .setFontColor("#000000").setBackground("#FFFFFF")
     .setHorizontalAlignment("right").setVerticalAlignment("middle");
 
   // ヘッダー行
   sh.getRange(3, 2, 1, 6)
     .setValues([["年月日", "車両番号", "回収場所（住所）", "課税対象", "消費税10%", "合　計"]])
     .setFontSize(9).setFontWeight("bold")
-    .setFontColor("#FFFFFF").setBackground(navy)
+        .setFontColor("#000000").setBackground("#FFFFFF")
     .setHorizontalAlignment("center").setVerticalAlignment("middle")
     .setBorder(true, true, true, true, true, false,
-               "#999999", SpreadsheetApp.BorderStyle.SOLID);
+               "#000000", SpreadsheetApp.BorderStyle.SOLID);
 
   // データ行
   const dateVals = [], vehicleVals = [], addressVals = [];
@@ -459,7 +464,8 @@ function _buildDetailSheet2_(sh, pageData, pageIdx, totalPages, year, month, sta
 
   const styleCol = (range, align, numFmt) => {
     range.setFontSize(9).setHorizontalAlignment(align).setVerticalAlignment("middle")
-         .setBorder(true, true, true, true, false, true, "#CCCCCC", brd);
+         .setFontColor("#000000").setBackground("#FFFFFF")
+         .setBorder(true, true, true, true, false, true, "#000000", brd);
     if (numFmt) range.setNumberFormat(numFmt);
   };
 
@@ -470,12 +476,6 @@ function _buildDetailSheet2_(sh, pageData, pageIdx, totalPages, year, month, sta
   styleCol(sh.getRange(dataStart, 6, FIXED, 1).setValues(taxVals),     "right",  "#,##0");
   styleCol(sh.getRange(dataStart, 7, FIXED, 1).setValues(totalVals),   "right",  "#,##0");
 
-  // 交互背景色
-  for (let i = 0; i < FIXED; i++) {
-    const bg = i % 2 === 0 ? `#${INV2.COLOR_ALT}` : "#FFFFFF";
-    sh.getRange(dataStart + i, 2, 1, 6).setBackground(bg);
-  }
-
   // 小計行
   const sumRow = dataEnd + 1;
   sh.setRowHeight(sumRow, 22);
@@ -483,26 +483,30 @@ function _buildDetailSheet2_(sh, pageData, pageIdx, totalPages, year, month, sta
   sh.getRange(sumRow, 2, 1, 3).merge()
     .setValue("小計（このページ）")
     .setFontSize(10).setFontWeight("bold")
-    .setFontColor("#FFFFFF").setBackground(navy)
+        .setFontColor("#000000").setBackground("#FFFFFF")
     .setHorizontalAlignment("center").setVerticalAlignment("middle")
     .setBorder(true, true, true, true, false, false,
-               "#999999", SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
+               "#000000", SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
 
   [[5, "E"], [6, "F"], [7, "G"]].forEach(([col, letter]) => {
     sh.getRange(sumRow, col)
       .setFormula(`=SUM(${letter}${dataStart}:${letter}${dataEnd})`)
       .setFontSize(10).setFontWeight("bold")
-      .setFontColor("#FFFFFF").setBackground(navy)
+          .setFontColor("#000000").setBackground("#FFFFFF")
       .setHorizontalAlignment("right").setVerticalAlignment("middle")
       .setNumberFormat("#,##0")
       .setBorder(true, true, true, true, false, false,
-                 "#999999", SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
+                 "#000000", SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
   });
 
-  // 外枠
-  sh.getRange(2, 2, sumRow - 1, 6)
+  // 外枠（ヘッダー行〜小計行。タイトル行は囲まない）
+  sh.getRange(3, 2, sumRow - 2, 6)
     .setBorder(true, true, true, true, null, null,
                navy, SpreadsheetApp.BorderStyle.SOLID_THICK);
+
+  // 左右余白を印刷範囲に含める（中央寄せを安定化）
+  sh.getRange("A1").setValue(" ").setFontColor("#FFFFFF");
+  sh.getRange("H1").setValue(" ").setFontColor("#FFFFFF");
 }
 
 
@@ -521,7 +525,8 @@ function _savePdf2_(ss, title, staffName) {
       `https://docs.google.com/spreadsheets/d/${ss.getId()}/export?` +
       "exportFormat=pdf&format=pdf&size=A4&portrait=false" +
       "&fitw=true&sheetnames=false&printtitle=false" +
-      "&pagenumbers=false&gridlines=false&fzr=false";
+      "&pagenumbers=false&gridlines=false&fzr=false" +
+      "&top_margin=0.50&bottom_margin=0.50&left_margin=0.50&right_margin=0.50";
 
     const res = UrlFetchApp.fetch(url, {
       headers: { Authorization: `Bearer ${ScriptApp.getOAuthToken()}` },
@@ -560,6 +565,51 @@ function _getOrCreateFolder2_(parent, name) {
 function _toStr_(val) {
   if (val === null || val === undefined) return "";
   return String(val).trim();
+}
+
+function _parsePeriodInput2_(text) {
+  const m = String(text || "").trim()
+    .match(/^(\d{4}[\/\-]\d{1,2}[\/\-]\d{1,2})\s*[〜～~\-]\s*(\d{4}[\/\-]\d{1,2}[\/\-]\d{1,2})$/);
+  if (!m) return null;
+
+  const startDate = _toDateObj2_(m[1]);
+  const endDate   = _toDateObj2_(m[2]);
+  if (!startDate || !endDate || startDate > endDate) return null;
+
+  return { startDate, endDate };
+}
+
+function _toDateObj2_(val) {
+  if (!val && val !== 0) return null;
+  let d = null;
+  if (val instanceof Date) {
+    d = new Date(val);
+  } else if (typeof val === "number" && isFinite(val)) {
+    d = new Date(Math.round((val - 25569) * 86400 * 1000));
+  } else {
+    d = new Date(String(val).trim());
+  }
+  if (!d || isNaN(d)) return null;
+  d.setHours(0, 0, 0, 0);
+  return d;
+}
+
+function _enumerateMonthSheets2_(ss, startDate, endDate) {
+  const out = [];
+  const d = new Date(startDate.getFullYear(), startDate.getMonth(), 1);
+  const end = new Date(endDate.getFullYear(), endDate.getMonth(), 1);
+
+  while (d <= end) {
+    const name = `${d.getFullYear()}年${d.getMonth() + 1}月`;
+    const sh = ss.getSheetByName(name);
+    if (sh) out.push(sh);
+    d.setMonth(d.getMonth() + 1);
+  }
+  return out;
+}
+
+function _formatYmd2_(date) {
+  return Utilities.formatDate(date, "Asia/Tokyo", "yyyy/M/d");
 }
 
 function _chunk2_(arr, size) {
