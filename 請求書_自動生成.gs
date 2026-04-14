@@ -5,7 +5,7 @@
 // ===================================================
 // ★ ここだけ書き換えてください ★
 // ===================================================
-const INV2 = {
+const INVOICE_CFG_V2 = {
 
   // 【請求先】
   CLIENT_POSTAL : "〒 103-0016",
@@ -134,7 +134,7 @@ function generateInvoiceFromMonthly() {
   _insertStamp_(coverSh);
 
   // 明細シートを構築
-  const pages = _chunk2_(items, INV2.ROWS_PER_PAGE);
+  const pages = _chunk2_(items, INVOICE_CFG_V2.ROWS_PER_PAGE);
   pages.forEach((pageData, i) => {
     _buildDetailSheet2_(
       invoiceSS.insertSheet(`明細${i + 1}`),
@@ -164,7 +164,7 @@ function generateInvoiceFromMonthly() {
  * 担当者選択ダイアログ
  *******************************************************/
 function _selectStaff2_() {
-  const list    = INV2.STAFF_LIST;
+  const list    = INVOICE_CFG_V2.STAFF_LIST;
   const ui      = SpreadsheetApp.getUi();
   const choices = list.map((name, i) => `${i + 1}. ${name}`).join("\n");
 
@@ -190,10 +190,10 @@ function _selectStaff2_() {
  * 角印を社名に重ねて挿入
  *******************************************************/
 function _insertStamp_(sh) {
-  if (!INV2.STAMP_FILE_ID) return;
+  if (!INVOICE_CFG_V2.STAMP_FILE_ID) return;
 
   try {
-    const blob = DriveApp.getFileById(INV2.STAMP_FILE_ID).getBlob();
+    const blob = DriveApp.getFileById(INVOICE_CFG_V2.STAMP_FILE_ID).getBlob();
     const img  = sh.insertImage(blob, 9, 5);
     img.setWidth(100);
     img.setHeight(100);
@@ -210,21 +210,21 @@ function _insertStamp_(sh) {
  *******************************************************/
 function _getItemsFromMonthly_(sh) {
   const lastRow = sh.getLastRow();
-  if (lastRow < INV2.DATA_START_ROW) return [];
+  if (lastRow < INVOICE_CFG_V2.DATA_START_ROW) return [];
 
-  const numRows = lastRow - INV2.DATA_START_ROW + 1;
+  const numRows = lastRow - INVOICE_CFG_V2.DATA_START_ROW + 1;
   const lastCol = Math.max(
-    INV2.COL_STATUS, INV2.COL_ADDRESS,
-    INV2.COL_VEHICLE, INV2.COL_DATE
+    INVOICE_CFG_V2.COL_STATUS, INVOICE_CFG_V2.COL_ADDRESS,
+    INVOICE_CFG_V2.COL_VEHICLE, INVOICE_CFG_V2.COL_DATE
   );
-  const data = sh.getRange(INV2.DATA_START_ROW, 1, numRows, lastCol).getValues();
+  const data = sh.getRange(INVOICE_CFG_V2.DATA_START_ROW, 1, numRows, lastCol).getValues();
 
   const items = [];
   for (const row of data) {
-    const status  = _toStr_(row[INV2.COL_STATUS  - 1]);
-    const address = _toStr_(row[INV2.COL_ADDRESS  - 1]);
-    const vehicle = _toStr_(row[INV2.COL_VEHICLE  - 1]);
-    const dateVal =          row[INV2.COL_DATE    - 1];
+    const status  = _toStr_(row[INVOICE_CFG_V2.COL_STATUS  - 1]);
+    const address = _toStr_(row[INVOICE_CFG_V2.COL_ADDRESS  - 1]);
+    const vehicle = _toStr_(row[INVOICE_CFG_V2.COL_VEHICLE  - 1]);
+    const dateVal =          row[INVOICE_CFG_V2.COL_DATE    - 1];
 
     if (status.includes("キャンセル")) continue;
     if (!vehicle && !address) continue;
@@ -281,7 +281,7 @@ function _cleanAddress_(address) {
  * 表紙シートを構築
  *******************************************************/
 function _buildCoverSheet2_(sh, items, year, month, totalFare, totalTax, totalAll, staffName) {
-  const navy   = `#${INV2.COLOR_NAVY}`;
+  const navy   = `#${INVOICE_CFG_V2.COLOR_NAVY}`;
   const wareki = _toWareki_(year, month);
 
   sh.setName("表紙");
@@ -327,10 +327,10 @@ function _buildCoverSheet2_(sh, items, year, month, totalFare, totalTax, totalAl
 
   // 宛先（左）
   [
-    ["B5:E5", INV2.CLIENT_POSTAL,          9,  false],
-    ["B6:F6", INV2.CLIENT_ADDR1,           9,  false],
-    ["B7:F7", INV2.CLIENT_ADDR2,           9,  false],
-    ["B8:F8", INV2.CLIENT_NAME + "　御中", 14, true ],
+    ["B5:E5", INVOICE_CFG_V2.CLIENT_POSTAL,          9,  false],
+    ["B6:F6", INVOICE_CFG_V2.CLIENT_ADDR1,           9,  false],
+    ["B7:F7", INVOICE_CFG_V2.CLIENT_ADDR2,           9,  false],
+    ["B8:F8", INVOICE_CFG_V2.CLIENT_NAME + "　御中", 14, true ],
   ].forEach(([rng, val, sz, bold]) =>
     sh.getRange(rng).merge().setValue(val)
       .setFontFamily("Arial").setFontSize(sz)
@@ -339,10 +339,10 @@ function _buildCoverSheet2_(sh, items, year, month, totalFare, totalTax, totalAl
 
   // 発行元（右）
   [
-    ["G5:I5", INV2.COMPANY_NAME, 13, true,  navy,      "right"],
-    ["G6:I6", INV2.COMPANY_REG,   9, false, "#555555", "right"],
-    ["G7:I7", INV2.COMPANY_ADDR,  9, false, "#555555", "right"],
-    ["G8:I8", INV2.COMPANY_TEL,   9, false, "#555555", "right"],
+    ["G5:I5", INVOICE_CFG_V2.COMPANY_NAME, 13, true,  navy,      "right"],
+    ["G6:I6", INVOICE_CFG_V2.COMPANY_REG,   9, false, "#555555", "right"],
+    ["G7:I7", INVOICE_CFG_V2.COMPANY_ADDR,  9, false, "#555555", "right"],
+    ["G8:I8", INVOICE_CFG_V2.COMPANY_TEL,   9, false, "#555555", "right"],
   ].forEach(([rng, val, sz, bold, color, align]) =>
     sh.getRange(rng).merge().setValue(val)
       .setFontSize(sz).setFontWeight(bold ? "bold" : "normal")
@@ -370,18 +370,10 @@ function _buildCoverSheet2_(sh, items, year, month, totalFare, totalTax, totalAl
   sh.getRange("E11:H11").merge()
     .setValue(`¥ ${totalAll.toLocaleString()}`)
     .setFontSize(22).setFontWeight("bold").setFontColor(navy)
-    .setBackground(`#${INV2.COLOR_LIGHT}`)
+    .setBackground(`#${INVOICE_CFG_V2.COLOR_LIGHT}`)
     .setHorizontalAlignment("center").setVerticalAlignment("middle")
     .setBorder(true, false, true, true, false, false,
                navy, SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
-
-  // 内訳（行13）
-  sh.getRange("B13:I13").merge()
-    .setValue(
-      `（内訳）　課税対象 ¥${totalFare.toLocaleString()}` +
-      `　消費税10% ¥${totalTax.toLocaleString()}`
-    )
-    .setFontSize(9).setFontColor("#555555").setHorizontalAlignment("center");
 
   // 備考（行15〜17）
   sh.getRange("B15:I15").merge()
@@ -395,7 +387,7 @@ function _buildCoverSheet2_(sh, items, year, month, totalFare, totalTax, totalAl
 
   // 振込先（行19）
   sh.getRange("B19:I19").merge()
-    .setValue(`【振込先】${INV2.BANK_INFO}`)
+    .setValue(`【振込先】${INVOICE_CFG_V2.BANK_INFO}`)
     .setFontSize(9).setFontColor("#333333");
 }
 
@@ -404,13 +396,13 @@ function _buildCoverSheet2_(sh, items, year, month, totalFare, totalTax, totalAl
  * 明細シートを構築
  *******************************************************/
 function _buildDetailSheet2_(sh, pageData, pageIdx, totalPages, year, month, staffName) {
-  const navy   = `#${INV2.COLOR_NAVY}`;
+  const navy   = `#${INVOICE_CFG_V2.COLOR_NAVY}`;
   const wareki = _toWareki_(year, month);
-  const FIXED  = INV2.ROWS_PER_PAGE;
+  const FIXED  = INVOICE_CFG_V2.ROWS_PER_PAGE;
 
   sh.setHiddenGridlines(true);
 
-  [15, 100, 100, 350, 100, 100, 100, 15].forEach((w, i) =>
+  [15, 100, 100, 350, 120, 120, 15].forEach((w, i) =>
     sh.setColumnWidth(i + 1, w)
   );
   sh.setRowHeight(1, 8);
@@ -423,15 +415,15 @@ function _buildDetailSheet2_(sh, pageData, pageIdx, totalPages, year, month, sta
     .setFontSize(12).setFontWeight("bold")
     .setFontColor("#FFFFFF").setBackground(navy)
     .setHorizontalAlignment("left").setVerticalAlignment("middle");
-  sh.getRange("E2:G2").merge()
+  sh.getRange("E2:F2").merge()
     .setValue(`作成者：${staffName}`)
     .setFontSize(10).setFontWeight("bold")
     .setFontColor("#FFFFFF").setBackground(navy)
     .setHorizontalAlignment("right").setVerticalAlignment("middle");
 
   // ヘッダー行
-  sh.getRange(3, 2, 1, 6)
-    .setValues([["年月日", "車両番号", "回収場所（住所）", "課税対象", "消費税10%", "合　計"]])
+  sh.getRange(3, 2, 1, 5)
+    .setValues([["年月日", "号車", "回収場所（住所）", "用途", "合　計"]])
     .setFontSize(9).setFontWeight("bold")
     .setFontColor("#FFFFFF").setBackground(navy)
     .setHorizontalAlignment("center").setVerticalAlignment("middle")
@@ -440,15 +432,14 @@ function _buildDetailSheet2_(sh, pageData, pageIdx, totalPages, year, month, sta
 
   // データ行
   const dateVals = [], vehicleVals = [], addressVals = [];
-  const fareVals = [], taxVals     = [], totalVals   = [];
+  const purposeVals = [], totalVals = [];
 
   for (let i = 0; i < FIXED; i++) {
     const r = pageData[i];
     dateVals.push(   [r ? r.date    : ""]);
     vehicleVals.push([r ? r.vehicle : ""]);
     addressVals.push([r ? r.address : ""]);
-    fareVals.push(   [r ? r.fare    : ""]);
-    taxVals.push(    [r ? r.tax     : ""]);
+    purposeVals.push([r ? "自転車回収業務" : ""]);
     totalVals.push(  [r ? r.total   : ""]);
     sh.setRowHeight(4 + i, 17);
   }
@@ -466,21 +457,20 @@ function _buildDetailSheet2_(sh, pageData, pageIdx, totalPages, year, month, sta
   styleCol(sh.getRange(dataStart, 2, FIXED, 1).setValues(dateVals),    "center", null);
   styleCol(sh.getRange(dataStart, 3, FIXED, 1).setValues(vehicleVals), "center", null);
   styleCol(sh.getRange(dataStart, 4, FIXED, 1).setValues(addressVals), "left",   null);
-  styleCol(sh.getRange(dataStart, 5, FIXED, 1).setValues(fareVals),    "right",  "#,##0");
-  styleCol(sh.getRange(dataStart, 6, FIXED, 1).setValues(taxVals),     "right",  "#,##0");
-  styleCol(sh.getRange(dataStart, 7, FIXED, 1).setValues(totalVals),   "right",  "#,##0");
+  styleCol(sh.getRange(dataStart, 5, FIXED, 1).setValues(purposeVals), "center", null);
+  styleCol(sh.getRange(dataStart, 6, FIXED, 1).setValues(totalVals),   "right",  "#,##0");
 
   // 交互背景色
   for (let i = 0; i < FIXED; i++) {
-    const bg = i % 2 === 0 ? `#${INV2.COLOR_ALT}` : "#FFFFFF";
-    sh.getRange(dataStart + i, 2, 1, 6).setBackground(bg);
+    const bg = i % 2 === 0 ? `#${INVOICE_CFG_V2.COLOR_ALT}` : "#FFFFFF";
+    sh.getRange(dataStart + i, 2, 1, 5).setBackground(bg);
   }
 
   // 小計行
   const sumRow = dataEnd + 1;
   sh.setRowHeight(sumRow, 22);
 
-  sh.getRange(sumRow, 2, 1, 3).merge()
+  sh.getRange(sumRow, 2, 1, 4).merge()
     .setValue("小計（このページ）")
     .setFontSize(10).setFontWeight("bold")
     .setFontColor("#FFFFFF").setBackground(navy)
@@ -488,19 +478,17 @@ function _buildDetailSheet2_(sh, pageData, pageIdx, totalPages, year, month, sta
     .setBorder(true, true, true, true, false, false,
                "#999999", SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
 
-  [[5, "E"], [6, "F"], [7, "G"]].forEach(([col, letter]) => {
-    sh.getRange(sumRow, col)
-      .setFormula(`=SUM(${letter}${dataStart}:${letter}${dataEnd})`)
-      .setFontSize(10).setFontWeight("bold")
-      .setFontColor("#FFFFFF").setBackground(navy)
-      .setHorizontalAlignment("right").setVerticalAlignment("middle")
-      .setNumberFormat("#,##0")
-      .setBorder(true, true, true, true, false, false,
-                 "#999999", SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
-  });
+  sh.getRange(sumRow, 6)
+    .setFormula(`=SUM(F${dataStart}:F${dataEnd})`)
+    .setFontSize(10).setFontWeight("bold")
+    .setFontColor("#FFFFFF").setBackground(navy)
+    .setHorizontalAlignment("right").setVerticalAlignment("middle")
+    .setNumberFormat("#,##0")
+    .setBorder(true, true, true, true, false, false,
+               "#999999", SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
 
   // 外枠
-  sh.getRange(2, 2, sumRow - 1, 6)
+  sh.getRange(2, 2, sumRow - 1, 5)
     .setBorder(true, true, true, true, null, null,
                navy, SpreadsheetApp.BorderStyle.SOLID_THICK);
 }
@@ -512,7 +500,7 @@ function _buildDetailSheet2_(sh, pageData, pageIdx, totalPages, year, month, sta
 function _savePdf2_(ss, title, staffName) {
   try {
     // 親フォルダ取得
-    const rootFolder  = DriveApp.getFolderById(INV2.OUTPUT_FOLDER_ID);
+    const rootFolder  = DriveApp.getFolderById(INVOICE_CFG_V2.OUTPUT_FOLDER_ID);
 
     // 担当者フォルダを取得 or 作成
     const staffFolder = _getOrCreateFolder2_(rootFolder, staffName);
