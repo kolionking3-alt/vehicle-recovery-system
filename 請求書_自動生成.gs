@@ -16,7 +16,7 @@ const INV2 = {
   // 【自社情報】
   COMPANY_NAME  : "株式会社 コレカ",
   COMPANY_REG   : "登録番号　T4011102016879",
-  COMPANY_ADDR  : "〒114-0015　東京都北区中里3-11-9",
+  COMPANY_ADDR  : "〒170-0004　東京都豊島区北大塚1-22-3　パークサイドビル2F",
   COMPANY_TEL   : "TEL　03-6630-2624",
 
   // 【振込先】
@@ -28,9 +28,6 @@ const INV2 = {
   COL_ADDRESS   : 10,  // J列：住所
   COL_STATUS    : 16,  // P列：回収状況（キャンセル判定）
   DATA_START_ROW: 7,   // データ開始行
-
-  // 【PDF保存先フォルダID】
-  OUTPUT_FOLDER_ID : "1-lw5H-kQWnyd0p9vEZjgkD-5_h-N8DMc",
 
   // 【角印画像のファイルID】
   STAMP_FILE_ID : "1euM11NW7PxBew9W4AOW7j0Ta3DeYvEOR",
@@ -67,6 +64,20 @@ const AREA2_KEYWORDS = ["エリア2"];
 function generateInvoiceFromMonthly() {
   const ui = SpreadsheetApp.getUi();
   const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const activeSh = ss.getActiveSheet();
+
+  // 領収書シート上で月次請求書ボタンが押された場合の誤操作ガード
+  if (activeSh && /領収書$/.test(activeSh.getName())) {
+    const goAdvance = ui.alert(
+      "立替金請求書の作成ですか？",
+      "現在「領収書」シートを開いています。\n立替金請求書を作成する場合は、領収書用処理（createInvoice）を実行します。",
+      ui.ButtonSet.YES_NO
+    );
+    if (goAdvance === ui.Button.YES) {
+      createInvoice();
+    }
+    return;
+  }
 
   // ── ①担当者を選ばせる ──
   const staffName = _selectStaff2_();
@@ -367,7 +378,7 @@ function _buildCoverSheet2_(sh, items, year, month, totalFare, totalTax, totalAl
     .setBorder(true, true, true, true, false, false,
                navy, SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
 
-  sh.getRange("E11:H11").merge()
+  sh.getRange("E11:I11").merge()
     .setValue(`¥ ${totalAll.toLocaleString()}`)
     .setFontSize(22).setFontWeight("bold").setFontColor(navy)
     .setBackground(`#${INV2.COLOR_LIGHT}`)
@@ -421,12 +432,12 @@ function _buildDetailSheet2_(sh, pageData, pageIdx, totalPages, year, month, sta
   sh.getRange("B2:D2").merge()
     .setValue(`請求書　明細　（${pageIdx + 1}/${totalPages}ページ）　${wareki}分`)
     .setFontSize(12).setFontWeight("bold")
-    .setFontColor("#FFFFFF").setBackground(navy)
+    .setFontColor("#222222").setBackground(null)
     .setHorizontalAlignment("left").setVerticalAlignment("middle");
   sh.getRange("E2:G2").merge()
     .setValue(`作成者：${staffName}`)
     .setFontSize(10).setFontWeight("bold")
-    .setFontColor("#FFFFFF").setBackground(navy)
+    .setFontColor("#222222").setBackground(null)
     .setHorizontalAlignment("right").setVerticalAlignment("middle");
 
   // ヘッダー行
@@ -511,17 +522,17 @@ function _buildDetailSheet2_(sh, pageData, pageIdx, totalPages, year, month, sta
  *******************************************************/
 function _savePdf2_(ss, title, staffName) {
   try {
-    // 親フォルダ取得
-    const rootFolder  = DriveApp.getFolderById(INV2.OUTPUT_FOLDER_ID);
-
-    // 担当者フォルダを取得 or 作成
-    const staffFolder = _getOrCreateFolder2_(rootFolder, staffName);
+    // マイドライブ直下の「請求書PDF」へ保存
+    const myDriveRoot = DriveApp.getRootFolder();
+    const saveFolder  = _getOrCreateFolder2_(myDriveRoot, "請求書PDF");
 
     const url =
       `https://docs.google.com/spreadsheets/d/${ss.getId()}/export?` +
       "exportFormat=pdf&format=pdf&size=A4&portrait=false" +
       "&fitw=true&sheetnames=false&printtitle=false" +
-      "&pagenumbers=false&gridlines=false&fzr=false";
+      "&pagenumbers=false&gridlines=false&fzr=false" +
+      "&horizontal_alignment=CENTER&vertical_alignment=TOP" +
+      "&top_margin=0.50&bottom_margin=0.50&left_margin=0.50&right_margin=0.50";
 
     const res = UrlFetchApp.fetch(url, {
       headers: { Authorization: `Bearer ${ScriptApp.getOAuthToken()}` },
@@ -535,7 +546,7 @@ function _savePdf2_(ss, title, staffName) {
 
     const date     = Utilities.formatDate(new Date(), "Asia/Tokyo", "yyyyMMdd");
     const fileName = `${title}_${staffName}_${date}.pdf`;
-    return staffFolder.createFile(res.getBlob().setName(fileName));
+    return saveFolder.createFile(res.getBlob().setName(fileName));
 
   } catch (e) {
     console.error(`PDF保存エラー: ${e}`);
@@ -576,14 +587,21 @@ function _toWareki_(year, month) {
 
 function _formatDateVal2_(val) {
   if (!val) return "";
+  const toWarekiShort_ = (year, month, day) => {
+    if (year >= 2019) return `R${year - 2018}.${month}.${day}`;
+    return `${year}.${month}.${day}`;
+  };
+
   if (val instanceof Date) {
-    const y = val.getFullYear() - 2018;
-    return `R${y}.${val.getMonth() + 1}.${val.getDate()}`;
+    return toWarekiShort_(val.getFullYear(), val.getMonth() + 1, val.getDate());
   }
   const m = String(val).match(/(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})/);
   if (m) {
-    const y = parseInt(m[1], 10) - 2018;
-    return `R${y}.${parseInt(m[2], 10)}.${parseInt(m[3], 10)}`;
+    return toWarekiShort_(
+      parseInt(m[1], 10),
+      parseInt(m[2], 10),
+      parseInt(m[3], 10)
+    );
   }
   return String(val).split(" ")[0];
 }

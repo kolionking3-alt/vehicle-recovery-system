@@ -9,7 +9,7 @@ const INVOICE_SETTINGS_ = {
   CLIENT_NAME:  "モーリスコーポレーション株式会社",
   ISSUER_NAME:  "株式会社 コレカ",
   ISSUER_REG:   "登録番号　T4011102016879",
-  ISSUER_ZIP:   "〒114-0015　東京都北区中里 3-11-9",
+  ISSUER_ZIP:   "〒170-0004　東京都豊島区北大塚1-22-3　パークサイドビル2F",
   ISSUER_TEL:   "TEL 03-6630-2624",
   BANK_INFO:    "みずほ銀行　第五集中支店　普通　3938640",
   TAX_RATE: 0.10,
@@ -74,11 +74,9 @@ function createInvoice() {
     return;
   }
 
-  const taxableAmount = targetRows.reduce((sum, r) =>
-    sum + (Number(r[INV_SRC_COL_.AMOUNT - 1]) || 0), 0
+  const billedAmount = targetRows.reduce((sum, r) =>
+    sum + toAmount_(r[INV_SRC_COL_.AMOUNT - 1]), 0
   );
-  const taxAmount   = Math.floor(taxableAmount * INVOICE_SETTINGS_.TAX_RATE);
-  const totalAmount = taxableAmount + taxAmount;
 
   const coverName  = `${monthName}請求書_表紙`;
   const detailName = `${monthName}請求書_明細`;
@@ -100,8 +98,8 @@ function createInvoice() {
   const detailSheet = ss.insertSheet(detailName, srcIndex + 2);
 
   // ②シート構築
-  buildCoverSheet_(coverSheet,  monthName, targetRows.length, taxableAmount, taxAmount, totalAmount, staffName);
-  buildDetailSheet_(detailSheet, monthName, targetRows, taxableAmount, taxAmount, totalAmount, staffName);
+  buildCoverSheet_(coverSheet,  monthName, targetRows.length, billedAmount, staffName);
+  buildDetailSheet_(detailSheet, monthName, targetRows, billedAmount, staffName);
 
   ss.setActiveSheet(coverSheet);
 
@@ -117,11 +115,16 @@ function createInvoice() {
     `担当者　：${staffName}\n` +
     `表紙：「${coverName}」\n明細：「${detailName}」\n\n` +
     `対象件数：${targetRows.length} 件\n` +
-    `課税対象：¥${taxableAmount.toLocaleString()}\n` +
-    `消費税　：¥${taxAmount.toLocaleString()}\n` +
-    `合計金額：¥${totalAmount.toLocaleString()}` +
+    `請求金額：¥${billedAmount.toLocaleString()}` +
     pdfMsg
   );
+}
+
+/*------------------------------------------------------
+ * 旧ボタン名との互換用エントリ
+ *----------------------------------------------------*/
+function createAdvanceInvoiceFromReceipt() {
+  createInvoice();
 }
 
 /*------------------------------------------------------
@@ -153,6 +156,7 @@ function selectStaff_() {
  * PDFを担当者フォルダに保存
  *----------------------------------------------------*/
 function savePdfToStaffFolder_(ss, coverSheet, detailSheet, monthName, staffName) {
+  let tmpId = null;
   try {
     let parentFolder;
     if (INVOICE_SETTINGS_.PDF_ROOT_FOLDER_ID) {
@@ -164,17 +168,30 @@ function savePdfToStaffFolder_(ss, coverSheet, detailSheet, monthName, staffName
     const pdfRoot    = getOrCreateFolder_(parentFolder, "請求書PDF");
     const staffFolder = getOrCreateFolder_(pdfRoot, staffName);
 
-    const ssId      = ss.getId();
-    const token     = ScriptApp.getOAuthToken();
-    const coverGid  = coverSheet.getSheetId();
-    const detailGid = detailSheet.getSheetId();
+    // 元ブック全体をPDF化すると、シート数が多い場合に極端に遅くなるため、
+    // 対象2シートのみを一時ブックへ複製してからPDF出力する。
+    const tmpSs = SpreadsheetApp.create(`tmp_${monthName}_invoice_${Date.now()}`);
+    tmpId = tmpSs.getId();
 
+    // create直後のデフォルトシートを削除（後で2枚をコピー）
+    const defaultSh = tmpSs.getSheets()[0];
+    tmpSs.deleteSheet(defaultSh);
+
+    const copiedCover = coverSheet.copyTo(tmpSs).setName("表紙");
+    const copiedDetail = detailSheet.copyTo(tmpSs).setName("明細");
+    tmpSs.setActiveSheet(copiedCover);
+    tmpSs.moveActiveSheet(1);
+    tmpSs.setActiveSheet(copiedDetail);
+    tmpSs.moveActiveSheet(2);
+    SpreadsheetApp.flush();
+    Utilities.sleep(800);
+
+    const token = ScriptApp.getOAuthToken();
     const url =
-      `https://docs.google.com/spreadsheets/d/${ssId}/export?` +
-      `exportFormat=pdf&format=pdf&size=A4&portrait=true` +
+      `https://docs.google.com/spreadsheets/d/${tmpId}/export?` +
+      `exportFormat=pdf&format=pdf&size=A4&portrait=false` +
       `&fitw=true&sheetnames=false&printtitle=false` +
-      `&pagenumbers=false&gridlines=false&fzr=false` +
-      `&gid=${coverGid}&gid=${detailGid}`;
+      `&pagenumbers=false&gridlines=false&fzr=false`;
 
     const response = UrlFetchApp.fetch(url, {
       headers: { Authorization: `Bearer ${token}` },
@@ -183,14 +200,22 @@ function savePdfToStaffFolder_(ss, coverSheet, detailSheet, monthName, staffName
 
     if (response.getResponseCode() !== 200) {
       Logger.log("PDF取得失敗: HTTP " + response.getResponseCode());
+      if (tmpId) DriveApp.getFileById(tmpId).setTrashed(true);
       return null;
     }
 
     const dateStr  = Utilities.formatDate(new Date(), "Asia/Tokyo", "yyyyMMdd");
     const fileName = `${monthName}請求書_${staffName}_${dateStr}.pdf`;
-    return staffFolder.createFile(response.getBlob().setName(fileName));
+    const pdfFile = staffFolder.createFile(response.getBlob().setName(fileName));
+    if (tmpId) DriveApp.getFileById(tmpId).setTrashed(true);
+    return pdfFile;
 
   } catch (e) {
+    if (tmpId) {
+      try {
+        DriveApp.getFileById(tmpId).setTrashed(true);
+      } catch (_) {}
+    }
     Logger.log("PDF保存エラー: " + e.message);
     return null;
   }
@@ -208,7 +233,7 @@ function getOrCreateFolder_(parent, name) {
 /*------------------------------------------------------
  * 【表紙シート】ビルド
  *----------------------------------------------------*/
-function buildCoverSheet_(sheet, monthName, count, taxableAmount, taxAmount, totalAmount, staffName) {
+function buildCoverSheet_(sheet, monthName, count, billedAmount, staffName) {
   const s      = INVOICE_SETTINGS_;
   const today  = new Date();
   const dateStr = `発行日：${today.getFullYear()}年${today.getMonth() + 1}月${today.getDate()}日`;
@@ -274,7 +299,7 @@ function buildCoverSheet_(sheet, monthName, count, taxableAmount, taxAmount, tot
 
   // 行9：★作成者（TELの下・右寄せ）
   sheet.setRowHeight(9, 18);
-  sheet.getRange("H9:I9").merge()
+  sheet.getRange("G9:I9").merge()
     .setValue(`作成者：${staffName}`)
     .setFontSize(9).setHorizontalAlignment("right").setVerticalAlignment("middle");
 
@@ -307,22 +332,16 @@ function buildCoverSheet_(sheet, monthName, count, taxableAmount, taxAmount, tot
     .setHorizontalAlignment("center").setVerticalAlignment("middle")
     .setBorder(true, true, true, true, false, false,
       "#1B2F5E", SpreadsheetApp.BorderStyle.SOLID);
-  sheet.getRange("D11:H11").merge()
-    .setValue(totalAmount)
+  sheet.getRange("D11:I11").merge()
+    .setValue(billedAmount)
     .setNumberFormat("¥ #,##0")
     .setFontSize(22).setFontWeight("bold")
     .setHorizontalAlignment("center").setVerticalAlignment("middle")
     .setBorder(true, true, true, true, false, false,
       "#1B2F5E", SpreadsheetApp.BorderStyle.SOLID);
-  sheet.getRange("I11")
-    .setBorder(false, false, false, false, false, false)
-    .setBackground(null);
 
-  // 行12：内訳
-  sheet.setRowHeight(12, 22);
-  sheet.getRange("B12:H12").merge()
-    .setValue(`（内訳）　課税対象 ¥${taxableAmount.toLocaleString()}　消費税${Math.round(s.TAX_RATE * 100)}% ¥${taxAmount.toLocaleString()}`)
-    .setHorizontalAlignment("center").setFontSize(10);
+  // 行12：内訳は不要のため空行
+  sheet.setRowHeight(12, 2);
 
   // 行13：余白
   sheet.setRowHeight(13, 14);
@@ -354,7 +373,7 @@ function buildCoverSheet_(sheet, monthName, count, taxableAmount, taxAmount, tot
 /*------------------------------------------------------
  * 【明細シート】ビルド
  *----------------------------------------------------*/
-function buildDetailSheet_(sheet, monthName, rows, taxableAmount, taxAmount, totalAmount, staffName) {
+function buildDetailSheet_(sheet, monthName, rows, billedAmount, staffName) {
   const s      = INVOICE_SETTINGS_;
   const wareki = toWareki_(new Date());
 
@@ -365,9 +384,9 @@ function buildDetailSheet_(sheet, monthName, rows, taxableAmount, taxAmount, tot
   sheet.setColumnWidth(3, 80);
   sheet.setColumnWidth(4, 280);
   sheet.setColumnWidth(5, 100);
-  sheet.setColumnWidth(6, 100);
-  sheet.setColumnWidth(7, 90);
-  sheet.setColumnWidth(8, 100);
+  sheet.setColumnWidth(6, 120);
+  sheet.setColumnWidth(7, 20);
+  sheet.setColumnWidth(8, 20);
   sheet.setColumnWidth(9, 20);
 
   sheet.setRowHeight(1, 14);
@@ -377,7 +396,7 @@ function buildDetailSheet_(sheet, monthName, rows, taxableAmount, taxAmount, tot
   sheet.getRange("B2:E2").merge()
     .setValue(`請求書　明細　　${wareki}`)
     .setFontSize(12).setFontWeight("bold").setVerticalAlignment("middle");
-  sheet.getRange("F2:H2").merge()
+  sheet.getRange("F2")
     .setValue(`作成者：${staffName}`)
     .setFontSize(10).setHorizontalAlignment("right").setVerticalAlignment("middle");
 
@@ -386,9 +405,9 @@ function buildDetailSheet_(sheet, monthName, rows, taxableAmount, taxAmount, tot
   // 行4：ヘッダー
   const headerRow = 4;
   sheet.setRowHeight(headerRow, 22);
-  const headers = ["年月日", "号車", "回収場所（住所）", "用途", "課税対象", "消費税 10%", "合　計"];
-  sheet.getRange(headerRow, 2, 1, 7).setValues([headers]);
-  sheet.getRange(headerRow, 2, 1, 7)
+  const headers = ["年月日", "号車", "回収場所（住所）", "用途", "立替金"];
+  sheet.getRange(headerRow, 2, 1, 5).setValues([headers]);
+  sheet.getRange(headerRow, 2, 1, 5)
     .setBackground("#1B2F5E").setFontColor("#FFFFFF")
     .setFontWeight("bold").setFontSize(10)
     .setHorizontalAlignment("center").setVerticalAlignment("middle")
@@ -399,39 +418,33 @@ function buildDetailSheet_(sheet, monthName, rows, taxableAmount, taxAmount, tot
   const outputData   = rows.map(row => {
     const dateVal  = row[INV_SRC_COL_.DATE - 1];
     const dateStr  = toRekiDate_(dateVal);
-    const taxable  = Number(row[INV_SRC_COL_.AMOUNT - 1]) || 0;
-    const tax      = Math.floor(taxable * s.TAX_RATE);
-    const rowTotal = taxable + tax;
+    const amount   = toAmount_(row[INV_SRC_COL_.AMOUNT - 1]);
     return [
       dateStr,
       String(row[INV_SRC_COL_.VEHICLE - 1] || ""),
       String(row[INV_SRC_COL_.CONTENT - 1] || ""),
       String(row[INV_SRC_COL_.PURPOSE - 1] || ""),
-      taxable,
-      tax,
-      rowTotal,
+      amount,
     ];
   });
 
   const PAGE_ROWS = s.DETAIL_PAGE_ROWS;
   let writeRow    = dataStartRow;
-  let pageTaxable = 0;
-  let pageTax     = 0;
-  let pageTotal   = 0;
+  let pageAmount  = 0;
 
   for (let i = 0; i < outputData.length; i++) {
     const d  = outputData[i];
     const bg = i % 2 === 0 ? "#FFFFFF" : "#F2F5FB";
 
     sheet.setRowHeight(writeRow, 18);
-    sheet.getRange(writeRow, 2, 1, 7).setValues([d]).setBackground(bg).setFontSize(10);
-    sheet.getRange(writeRow, 6, 1, 3).setNumberFormat("#,##0").setHorizontalAlignment("right");
+    sheet.getRange(writeRow, 2, 1, 4).setValues([d.slice(0, 4)]).setBackground(bg).setFontSize(10);
+    sheet.getRange(writeRow, 6).setValue(d[4]).setBackground(bg).setFontSize(10);
+    sheet.getRange(writeRow, 7, 1, 2).clearContent().setBackground(null);
+    sheet.getRange(writeRow, 6).setNumberFormat("#,##0").setHorizontalAlignment("right");
     sheet.getRange(writeRow, 2, 1, 2).setHorizontalAlignment("center");
-    sheet.getRange(writeRow, 4, 1, 2).setHorizontalAlignment("left");
+    sheet.getRange(writeRow, 4, 1, 1).setHorizontalAlignment("left");
 
-    pageTaxable += d[4];
-    pageTax     += d[5];
-    pageTotal   += d[6];
+    pageAmount += d[4];
     writeRow++;
 
     const isLastRow = (i === outputData.length - 1);
@@ -439,26 +452,24 @@ function buildDetailSheet_(sheet, monthName, rows, taxableAmount, taxAmount, tot
 
     if (isPageEnd && !isLastRow) {
       sheet.setRowHeight(writeRow, 20);
-      sheet.getRange(writeRow, 2, 1, 3).merge()
+      sheet.getRange(writeRow, 5)
         .setValue("小計（このページ）")
         .setFontWeight("bold").setHorizontalAlignment("right")
         .setBackground("#EAF0FF").setFontSize(10);
-      sheet.getRange(writeRow, 5).setBackground("#EAF0FF");
-      sheet.getRange(writeRow, 6, 1, 3)
-        .setValues([[pageTaxable, pageTax, pageTotal]])
+      sheet.getRange(writeRow, 6)
+        .setValues([[pageAmount]])
         .setNumberFormat("#,##0").setHorizontalAlignment("right")
         .setFontWeight("bold").setBackground("#EAF0FF").setFontSize(10);
-      sheet.getRange(writeRow, 2, 1, 7)
+      sheet.getRange(writeRow, 7, 1, 2).clearContent().setBackground(null);
+      sheet.getRange(writeRow, 2, 1, 5)
         .setBorder(true, true, true, true, null, null,
           "#1B2F5E", SpreadsheetApp.BorderStyle.SOLID);
       writeRow++;
-      pageTaxable = 0; pageTax = 0; pageTotal = 0;
-      sheet.setRowHeight(writeRow, 10);
-      writeRow++;
+      pageAmount = 0;
     }
   }
 
-  sheet.getRange(headerRow, 2, writeRow - headerRow, 7)
+  sheet.getRange(headerRow, 2, writeRow - headerRow, 5)
     .setBorder(true, true, true, true, true, true,
       "#AAAAAA", SpreadsheetApp.BorderStyle.SOLID);
 
@@ -468,31 +479,33 @@ function buildDetailSheet_(sheet, monthName, rows, taxableAmount, taxAmount, tot
     .setValue("小計")
     .setFontWeight("bold").setHorizontalAlignment("right")
     .setBackground("#D9E1F2").setFontSize(10);
-  sheet.getRange(writeRow, 5).setBackground("#D9E1F2");
-  sheet.getRange(writeRow, 6, 1, 3)
-    .setValues([[taxableAmount, taxAmount, totalAmount]])
+  sheet.getRange(writeRow, 6)
+    .setValues([[billedAmount]])
     .setNumberFormat("#,##0").setHorizontalAlignment("right")
     .setFontWeight("bold").setBackground("#D9E1F2").setFontSize(10);
-  sheet.getRange(writeRow, 2, 1, 7)
+  sheet.getRange(writeRow, 5).clearContent().setBackground(null);
+  sheet.getRange(writeRow, 7, 1, 2).clearContent().setBackground(null);
+  sheet.getRange(writeRow, 2, 1, 5)
     .setBorder(true, true, true, true, null, null,
       "#1B2F5E", SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
   writeRow++;
 
-  // 合計（税込）行
+  // 合計行
   sheet.setRowHeight(writeRow, 26);
-  sheet.getRange(writeRow, 2, 1, 5).merge()
-    .setValue("合　計（税込）")
+  sheet.getRange(writeRow, 2, 1, 3).merge()
+    .setValue("合　計")
     .setFontWeight("bold").setFontSize(11)
     .setHorizontalAlignment("right")
     .setBackground("#1B2F5E").setFontColor("#FFFFFF");
-  sheet.getRange(writeRow, 7).setBackground("#1B2F5E").setFontColor("#FFFFFF");
-  sheet.getRange(writeRow, 8)
-    .setValue(totalAmount)
+  sheet.getRange(writeRow, 6)
+    .setValue(billedAmount)
     .setNumberFormat("#,##0")
     .setHorizontalAlignment("right")
     .setFontWeight("bold").setFontSize(13)
     .setBackground("#1B2F5E").setFontColor("#FFFFFF");
-  sheet.getRange(writeRow, 2, 1, 7)
+  sheet.getRange(writeRow, 5).clearContent().setBackground("#1B2F5E");
+  sheet.getRange(writeRow, 7, 1, 2).clearContent().setBackground(null);
+  sheet.getRange(writeRow, 2, 1, 5)
     .setBorder(true, true, true, true, null, null,
       "#1B2F5E", SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
 }
@@ -507,6 +520,19 @@ function insertTextStamp_(sheet, cellAddr) {
     .setHorizontalAlignment("center").setVerticalAlignment("middle")
     .setBorder(true, true, true, true, false, false,
       "#C0392B", SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
+}
+
+/*------------------------------------------------------
+ * 金額文字列を数値化（¥, カンマ, 全角記号混在対応）
+ *----------------------------------------------------*/
+function toAmount_(v) {
+  if (typeof v === "number") return isFinite(v) ? v : 0;
+  const s = String(v ?? "")
+    .normalize("NFKC")
+    .replace(/[¥￥,\s]/g, "")
+    .replace(/[^\d\-\.]/g, "");
+  const n = Number(s);
+  return isNaN(n) ? 0 : n;
 }
 
 /*------------------------------------------------------
