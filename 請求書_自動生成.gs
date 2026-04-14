@@ -45,6 +45,16 @@ const INV2 = {
 
   // ★【担当者リスト】
   STAFF_LIST: ["松井友廣", "芝真", "江森綾子"],
+
+  // 【領収書シートから立替請求書を作る設定】
+  RECEIPT_START_ROW : 5,    // データ開始行
+  RECEIPT_COL_VEHICLE: 1,   // A: 号車
+  RECEIPT_COL_DATE   : 2,   // B: 完了日
+  RECEIPT_COL_DETAIL1: 3,   // C: 内容
+  RECEIPT_COL_DETAIL2: 4,   // D: 用途
+  RECEIPT_COL_AMOUNT : 5,   // E: 立替金
+  RECEIPT_COL_DONE   : 7,   // G: 済マーク
+  RECEIPT_DONE_VALUE : "済",
 };
 // ===================================================
 
@@ -161,6 +171,83 @@ function generateInvoiceFromMonthly() {
 
 
 /*******************************************************
+ * メイン：領収書シート（G列=済）から立替請求書を作成
+ *******************************************************/
+function generateAdvanceInvoiceFromReceipt() {
+  const ui = SpreadsheetApp.getUi();
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sh = ss.getActiveSheet();
+  const sheetName = sh.getName();
+
+  if (!sheetName.endsWith("領収書")) {
+    ui.alert("⚠️ このボタンは「〇〇年〇月領収書」シートで実行してください。");
+    return;
+  }
+
+  const ym = sheetName.match(/^(\d{4})年(\d{1,2})月領収書$/);
+  if (!ym) {
+    ui.alert(`⚠️ シート名「${sheetName}」から対象年月を判定できません。例：2026年3月領収書`);
+    return;
+  }
+  const year = parseInt(ym[1], 10);
+  const month = parseInt(ym[2], 10);
+
+  const staffName = _selectStaff2_();
+  if (!staffName) return;
+
+  const items = _getItemsFromReceiptSheet_(sh);
+  if (items.length === 0) {
+    ui.alert(`「${sheetName}」の G列が「${INV2.RECEIPT_DONE_VALUE}」のデータがありません。`);
+    return;
+  }
+
+  const totalFare = items.reduce((s, r) => s + r.fare, 0);
+  const totalTax  = 0;
+  const totalAll  = totalFare;
+
+  const confirm = ui.alert(
+    "📊 立替請求書作成の確認",
+    `【${_toWareki_(year, month)}分】\n\n` +
+    `対象シート：${sheetName}\n` +
+    `担当者　　：${staffName}\n` +
+    `対象件数　：${items.length} 件\n` +
+    `立替合計　：¥${totalAll.toLocaleString()}\n\n` +
+    "この内容でPDFを作成しますか？",
+    ui.ButtonSet.OK_CANCEL
+  );
+  if (confirm !== ui.Button.OK) return;
+
+  const title     = `立替請求書_${year}年${month}月分`;
+  const invoiceSS = SpreadsheetApp.create(title);
+
+  const coverSh = invoiceSS.getActiveSheet();
+  _buildCoverSheet2_(coverSh, items, year, month, totalFare, totalTax, totalAll, staffName);
+  _insertStamp_(coverSh);
+
+  const pages = _chunk2_(items, INV2.ROWS_PER_PAGE);
+  pages.forEach((pageData, i) => {
+    _buildDetailSheet2_(
+      invoiceSS.insertSheet(`明細${i + 1}`),
+      pageData, i, pages.length, year, month, staffName
+    );
+  });
+
+  SpreadsheetApp.flush();
+  Utilities.sleep(2000);
+  const pdf = _savePdf2_(invoiceSS, title, staffName);
+  DriveApp.getFileById(invoiceSS.getId()).setTrashed(true);
+
+  ui.alert(
+    pdf ? "✅ 完了" : "⚠️ 警告",
+    pdf
+      ? `立替請求書PDFを保存しました！\n\n担当者：${staffName}\nファイル名:\n${pdf.getName()}`
+      : "PDF保存に失敗しました。\nApps Scriptのログを確認してください。",
+    ui.ButtonSet.OK
+  );
+}
+
+
+/*******************************************************
  * 担当者選択ダイアログ
  *******************************************************/
 function _selectStaff2_() {
@@ -239,6 +326,45 @@ function _getItemsFromMonthly_(sh) {
       fare,
       tax,
       total  : fare + tax,
+    });
+  }
+
+  return items;
+}
+
+function _getItemsFromReceiptSheet_(sh) {
+  const lastRow = sh.getLastRow();
+  if (lastRow < INV2.RECEIPT_START_ROW) return [];
+
+  const numRows = lastRow - INV2.RECEIPT_START_ROW + 1;
+  const lastCol = Math.max(
+    INV2.RECEIPT_COL_VEHICLE,
+    INV2.RECEIPT_COL_DATE,
+    INV2.RECEIPT_COL_DETAIL1,
+    INV2.RECEIPT_COL_DETAIL2,
+    INV2.RECEIPT_COL_AMOUNT,
+    INV2.RECEIPT_COL_DONE
+  );
+  const data = sh.getRange(INV2.RECEIPT_START_ROW, 1, numRows, lastCol).getValues();
+
+  const items = [];
+  for (const row of data) {
+    const doneMark = _toStr_(row[INV2.RECEIPT_COL_DONE - 1]);
+    if (doneMark !== INV2.RECEIPT_DONE_VALUE) continue;
+
+    const amount = Number(String(row[INV2.RECEIPT_COL_AMOUNT - 1]).replace(/[¥,\s]/g, ""));
+    if (!isFinite(amount) || amount <= 0) continue;
+
+    const detail1 = _toStr_(row[INV2.RECEIPT_COL_DETAIL1 - 1]);
+    const detail2 = _toStr_(row[INV2.RECEIPT_COL_DETAIL2 - 1]);
+
+    items.push({
+      date   : _formatDateVal2_(row[INV2.RECEIPT_COL_DATE - 1]),
+      vehicle: _toStr_(row[INV2.RECEIPT_COL_VEHICLE - 1]) || "番号不明",
+      address: [detail1, detail2].filter(Boolean).join(" / "),
+      fare   : amount,
+      tax    : 0,
+      total  : amount,
     });
   }
 
