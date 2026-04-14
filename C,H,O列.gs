@@ -122,7 +122,14 @@ function onEdit(e) {
 
         const driverName = driverVals[i][0] || "";
 
-        appendReceiptIfNeededMonthly_(e.source, sheetName, vehicleNo, driverName, expenseVal, row);
+        const colDate = SETTINGS.MONTHLY_COL_DATE || 11;
+        const colAddress = (SETTINGS.MONTHLY_COL && SETTINGS.MONTHLY_COL.ADDRESS) ? SETTINGS.MONTHLY_COL.ADDRESS : 10;
+        const collectionDate = sh.getRange(row, colDate).getValue();
+        const addressRaw = sh.getRange(row, colAddress).getValue();
+        const address = _isBlank_(addressRaw) ? "" : String(addressRaw).trim();
+        const purpose = inferReceiptPurpose_(address, expenseVal);
+
+        appendReceiptIfNeededMonthly_(e.source, sheetName, vehicleNo, driverName, expenseVal, row, collectionDate, address, purpose);
 
         // 目印（薄緑＋メモ）
         sh.getRange(row, COL_O)
@@ -145,7 +152,7 @@ function onEdit(e) {
  * - 追記: SETTINGS.RECEIPT_START_ROW 以降
  * - 重複キー: F列 = `${sheetName}#${row}`（元行キー）
  *******************************************************/
-function appendReceiptIfNeededMonthly_(ss, targetSheetName, vehicleNo, driverName, expenseVal, sourceRow) {
+function appendReceiptIfNeededMonthly_(ss, targetSheetName, vehicleNo, driverName, expenseVal, sourceRow, collectionDate, address, purpose) {
   if (_isBlank_(expenseVal)) return;
 
   const receiptName = `${targetSheetName}領収書`;
@@ -176,12 +183,23 @@ function appendReceiptIfNeededMonthly_(ss, targetSheetName, vehicleNo, driverNam
 
   sh.getRange(writeRow, 1, 1, 6).setValues([[
     vehicleNo,
-    driverName || "",
-    "",
-    "",
+    collectionDate || "",
+    address || "",
+    purpose || "",
     expenseVal,
     key
   ]]);
+}
+
+function inferReceiptPurpose_(address, amount) {
+  const addr = String(address || "");
+  const hasParking = /駐輪場|駐車場/.test(addr);
+  const hasStorage = /保管所|集積所/.test(addr);
+  const numericAmount = Number(String(amount).replace(/[^\d.]/g, "")) || 0;
+
+  if (hasStorage || [2000, 2500, 3000, 4000, 5000].includes(numericAmount)) return "撤去費用";
+  if (hasParking || numericAmount > 0) return "駐輪場代";
+  return "";
 }
 
 
