@@ -343,8 +343,9 @@ function findReceiptWriteRow_(sh, startRow) {
 
 /*******************************************************
  * 領収書：O列 → 領収書シートへ追記（重複防止）
+ * ※ C,H,O列.gs の同名関数と署名を統一
  *******************************************************/
-function appendReceiptIfNeededMonthly_(ss, targetSheetName, vehicleNo, driverName, expenseVal, sourceRow) {
+function appendReceiptIfNeededMonthly_(ss, targetSheetName, vehicleNo, expenseVal, sourceRow, dateVal, addressVal) {
   if (_isBlank_(expenseVal)) return;
 
   const receiptName = `${targetSheetName}領収書`;
@@ -354,7 +355,7 @@ function appendReceiptIfNeededMonthly_(ss, targetSheetName, vehicleNo, driverNam
     sh = ss.insertSheet(receiptName);
     const headerRow = SETTINGS.RECEIPT_HEADER_ROW || 4;
     sh.getRange(headerRow, 1, 1, 6).setValues(
-      SETTINGS.RECEIPT_HEADER || [["車両番号", "送信者/ドライバー", "", "", "金額", "元行キー"]]
+      SETTINGS.RECEIPT_HEADER || [["車両番号", "完了日", "内容", "用途", "立替金", "転記先"]]
     );
   }
 
@@ -371,7 +372,12 @@ function appendReceiptIfNeededMonthly_(ss, targetSheetName, vehicleNo, driverNam
 
   const writeRow = findReceiptWriteRow_(sh, startRow);
   sh.getRange(writeRow, 1, 1, 6).setValues([[
-    vehicleNo, driverName || "", "", "", expenseVal, key
+    vehicleNo,
+    dateVal    || "",  // B: 完了日（月次K列：回収日）
+    addressVal || "",  // C: 内容（月次J列：住所）
+    "",                // D: 用途（前回通り空欄）
+    expenseVal,        // E: 立替金
+    key                // F: 転記先
   ]]);
 }
 
@@ -389,7 +395,12 @@ function processReceiptRow_(monthlySh, row) {
   if (_isBlank_(vehicleNoRaw)) return;
 
   const vehicleNo = normVehicle_(vehicleNoRaw);
-  appendReceiptIfNeededMonthly_(ss, sheetName, vehicleNo, "", expenseVal, row);
+
+  // ★ K列（回収日）とJ列（住所）を取得してB・C列に転記
+  const dateVal    = monthlySh.getRange(row, 11).getValue(); // K列：回収日 → 領収書B列
+  const addressVal = monthlySh.getRange(row, 10).getValue(); // J列：住所   → 領収書C列
+
+  appendReceiptIfNeededMonthly_(ss, sheetName, vehicleNo, expenseVal, row, dateVal, addressVal);
 
   monthlySh.getRange(row, colAdvance)
     .setBackground(SETTINGS.RECEIPT_DONE_COLOR || TRANSFER_DONE_COLOR)
